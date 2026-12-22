@@ -77,6 +77,7 @@ case "$*" in
 *CurrentActivity) echo id1 ;;
 *ListActivities) echo id1 ;;
 *ActivityName*) echo "$FAKE_ACTIVITY" ;;
+*SetActivityDescription*) printf '%s\n' "$5" >"$HOME/desc" ;;
 esac
 SH
 cat >"$tmp/bin/herdr-app" <<'SH'
@@ -105,6 +106,11 @@ card() { pr=$1 box ./wt-status "$wtp" force | jq -c '[.title, .subtitle, .url, .
 t "card open"   '["T","#7 · repo","https://github.com/o/r/pull/7","open","dim"]' "$(card OPEN)"
 t "card merged" '["T","#7 · repo","https://github.com/o/r/pull/7","merged — wt remove?","ok"]' "$(card MERGED)"
 t "card no pr"  '["feat-x","repo","https://github.com/o/r/compare/feat-x?expand=1","no PR yet","dim"]' "$(card NONE)"
+# the Meta+Q switcher shows only the activity's description; the second run is a
+# cache hit, which knows the PR number from the cached url alone
+desc() { card "$1" >/dev/null; rm "$tmp/desc"; pr=$1 box ./wt-status "$wtp" >/dev/null; paste -sd'|' "$tmp/desc"; }
+t "switcher has the PR number" "🔧 open|#7 T" "$(desc OPEN)"
+t "switcher without a PR" "0" "$(desc NONE | grep -c '#')"
 # the panel widget: one command for whatever activity is current
 panel() { act=$1 box ./wt-status current | jq -c '[.branch, .number, .badge.text]'; }
 t "panel worktree" '["feat-x","#7","open"]' "$(card OPEN >/dev/null; panel "repo: feat-x")"

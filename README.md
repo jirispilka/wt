@@ -23,7 +23,7 @@ Every surface — widget, `wt list` row, the activity's icon and description in
 the `Meta+Q` switcher — leads with a verdict, "what's the next action":
 `merge conflicts`, `CI failing · 1/2`, `waiting on 2 reviews`,
 `ready to merge`, `merged — wt remove?`. The card adds the PR title and number,
-and a click opens the PR (or "create PR"). `wt list` adds CI and review counts.
+and a click opens the PR (or "create PR"). The switcher shows them too. `wt list` adds CI and review counts.
 Refreshes instantly on activity switch, else cached — GitHub is hit at most
 1/min for the current activity, 1/10min for background ones.
 

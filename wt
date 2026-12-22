@@ -31,7 +31,7 @@ kwins="/Scripting"
 kwini="org.kde.kwin.Scripting"
 
 usage() {
-  echo "usage: wt add [repo] <branch> | -b <new-branch> [base] | <session-id>" >&2
+  echo "usage: wt add [repo] <branch> | -b <new-branch> [base] | <pr-number> | <session-id>" >&2
   echo "       wt remove [-f] [[repo] <branch-name> | <number>]" >&2
   echo "       wt list [-f] | wt switch [number] | wt restore <number>" >&2
   echo "       wt open herdr|t3 | wt clean | wt cloud | wt dashboard" >&2
@@ -46,6 +46,7 @@ wt — one git worktree = one KDE Activity (IDE + Chrome + herdr space)
 USAGE
   wt add [repo] <branch> [--session <url|id>]     worktree + activity, switch to it
   wt add [repo] -b <branch> [base]                create the branch first
+  wt add [repo] <pr-number>                       the branch of that PR
   wt add [repo] <session-id|claude.ai/code url>   branch comes from that session
   wt remove [-f] [[repo] <branch> | <number>]     windows, worktree, branch, activity
   wt list [-f]                                    numbered entries + cloud sessions
@@ -72,6 +73,13 @@ ADD
     -b <branch>       -> created off base (default: the main checkout's HEAD),
                          refused if it already exists
 
+  A PR number uses that PR's branch. It is looked up in the named repo, else in
+  the current one if it is open there, else among your own open PRs. Not for PRs
+  from a fork.
+
+  If another tool (T3 Code, Codex) has the branch checked out, wt offers to move
+  that worktree here, files included. The tool then no longer finds its folder.
+
   A session id (session_…, cse_…) or claude.ai/code URL in place of the branch
   uses the branch that session works on and ties the worktree to it — if the
   session never pushed it, the branch is created here so you can carry on.
@@ -93,7 +101,7 @@ LIST / SWITCH
   worktree with PR, CI and review status, Personal last;
   ● is current. The numbers feed 'wt switch <n>', 'wt restore <n>' and
   'wt remove <n>' (Meta+1..4 are bound to entries 1-4). The trailing 'cloud elsewhere' block is
-  the sessions with no worktree here.
+  the sessions with no worktree here; above it are your open PRs with none.
 
 RESTORE
   After a reboot: reopens $WT_IDE and Chrome for one worktree, pinned to its
@@ -202,6 +210,27 @@ open_t3() { # <worktree-path>
   local t3
   t3=$(command -v t3) || t3="$HOME/.t3/bin/t3"
   "$t3" app "$1"
+}
+
+my_open_prs() { # -> "<number>\t<owner/repo>\t<branch>\t<title>", newest first
+  timeout 15 gh api graphql -f query='{search(query:"is:pr is:open author:@me archived:false sort:updated-desc",type:ISSUE,first:100){nodes{... on PullRequest{number title headRefName repository{nameWithOwner}}}}}' \
+    -q '.data.search.nodes[] | [.number, .repository.nameWithOwner, .headRefName, .title] | @tsv' 2>/dev/null
+}
+
+repo_slug() { # <dir> -> owner/repo of its origin on GitHub, empty without one
+  { git -C "$1" remote get-url origin 2>/dev/null || true; } |
+    sed -E 's#^.*github\.com[:/]##; s#\.git$##'
+}
+
+pr_branch() { # <repo> <number> -> "<state> <from a fork?> <branch>"
+  (cd "$1" 2>/dev/null && timeout 15 gh pr view "$2" --json state,isCrossRepository,headRefName \
+    -q '"\(.state) \(.isCrossRepository) \(.headRefName)"' 2>/dev/null)
+}
+
+checked_out_at() { # <repo> <branch> -> the linked worktree that has it
+  git -C "$1" worktree list --porcelain | awk -v b="branch refs/heads/$2" '
+    /^worktree / { n++; p = substr($0, 10) }
+    $0 == b && n > 1 { print p }'
 }
 
 list_repos() { # main checkouts wt knows: under $WT_REPOS, or behind a worktree
@@ -454,6 +483,7 @@ list)
   for i in "${!entry_names[@]}"; do
     [ -n "${entry_paths[i]}" ] && "$script_dir/wt-status" "${entry_paths[i]}" plain >"$tmp/$i" &
   done
+  my_open_prs >"$tmp/prs" &
   wait
   # bold branch, repo in its own per-repo color, status folded onto one line;
   # ANSI is stripped when stdout is not a terminal (the status arrives
@@ -486,6 +516,29 @@ list)
     fi
   done | { [ -t 1 ] && cat || sed -E $'s/\x1b\\[[0-9;]*m//g'; }
   [ "${#entry_names[@]}" -gt 0 ] || echo "no activities or worktrees found"
+  # your open PRs with no worktree here: started by another tool, or forgotten
+  declare -A have=() repo_of=()
+  for p in ${entry_paths[@]+"${entry_paths[@]}"}; do
+    [ -n "$p" ] && have["$(repo_slug "$p") $(git -C "$p" branch --show-current 2>/dev/null)"]=1
+  done
+  if [ -s "$tmp/prs" ]; then
+    # the leading slash: a repo without an origin has no slug, and bash rejects
+    # an empty key
+    while IFS= read -r p; do repo_of["/$(repo_slug "$p")"]="$p"; done < <(list_repos)
+  fi
+  head=""
+  while IFS=$'\t' read -r num slug head_branch title; do
+    p="${repo_of["/$slug"]:-}" # not cloned: nothing to open it from
+    [ -n "$p" ] && [ -z "${have["$slug $head_branch"]:-}" ] || continue
+    [ -n "$head" ] || printf '   %sopen PRs%s %swithout an activity — wt add <number>%s\n' "$bold" "$rst" "$dim" "$rst"
+    head=1
+    line="$(printf '#%-6s %s %s' "$num" "$(basename "$p")" "$head_branch")"
+    room=$((${COLUMNS:-0} - 5 - ${#line}))
+    [ "${COLUMNS:-0}" -gt 0 ] && [ "${#title}" -gt "$room" ] &&
+      if [ "$room" -gt 10 ]; then title="${title:0:room-1}…"; else title=""; fi
+    printf '   %s  %s%s%s\n' "$line" "$dim" "$title" "$rst"
+  done <"$tmp/prs"
+  [ -z "$head" ] || echo
   # claude.ai/code sessions with no worktree here — work you'd otherwise only
   # see by opening the browser. Branches that do have a worktree are skipped.
   if [ -x "$script_dir/wt-cloud" ]; then
@@ -764,6 +817,39 @@ if [ -z "$branch" ] && [ -n "$session" ]; then
   from_session=1
 fi
 
+# 'wt add <pr-number>'. A branch may be called 123 too, but only -b makes one.
+if [ "$cmd" = add ] && [ -z "$newbranch" ] && [ -n "$branch" ] && [ -z "${branch//[0-9]/}" ]; then
+  num="$branch"
+  info=$(pr_branch "$repo_dir" "$num") || info=""
+  # $PWD is only a guess: every repo has a #10, so there it has to be open
+  if [ -z "$explicit_repo" ] && [ "${info%% *}" != OPEN ]; then
+    info="" found=()
+    while IFS=$'\t' read -r n slug head_branch _; do
+      [ "$n" = "$num" ] || continue
+      while IFS= read -r p; do
+        [ "$(repo_slug "$p")" = "$slug" ] && found+=("$p") && info="OPEN false $head_branch"
+      done < <(list_repos)
+    done < <(my_open_prs)
+    if [ "${#found[@]}" -gt 1 ]; then
+      echo "wt: several repos have an open PR #$num of yours, name one:" >&2
+      for p in "${found[@]}"; do echo "    wt add $(basename "$p") $num" >&2; done
+      exit 1
+    fi
+    [ "${#found[@]}" -eq 0 ] || repo_dir="${found[0]}" explicit_repo=1
+  fi
+  if [ -z "$info" ]; then
+    echo "wt: no PR #$num found — name the repo: wt add <repo> $num" >&2
+    exit 1
+  fi
+  read -r _ fork branch <<<"$info"
+  if [ "$fork" = true ]; then
+    # its branch is not on origin, and a same-named one there is another branch
+    echo "wt: PR #$num comes from a fork, which wt add does not support" >&2
+    exit 1
+  fi
+  echo "PR #$num: $branch in $(basename "$repo_dir")"
+fi
+
 worktree_path=""
 if [ -z "$branch" ]; then
   # No branch given: infer the worktree from $PWD (remove only).
@@ -848,7 +934,30 @@ case "$cmd" in
 add)
   if git -C "$repo_dir" worktree list --porcelain | grep -qxF "worktree $worktree_path"; then
     echo "worktree already exists at $worktree_path, reusing"
+    have_tree=1
   else
+    have_tree=""
+    # git allows a branch in one worktree only, and counts vanished ones
+    elsewhere=$(checked_out_at "$repo_dir" "$branch")
+    if [ -n "$elsewhere" ] && [ ! -d "$elsewhere" ]; then
+      git -C "$repo_dir" worktree remove "$elsewhere" # the entry; its folder is gone
+      elsewhere=""
+    fi
+    if [ -n "$elsewhere" ]; then
+      echo "'$branch' is checked out at $elsewhere"
+      prog=$(busy_in "$elsewhere")
+      if [ -n "$prog" ]; then
+        echo "wt: $prog is running there — stop it first, then re-run" >&2
+        exit 1
+      fi
+      read -r -p "Move it here? The tool that made it loses its folder. [y/N] " answer || answer=""
+      case "$answer" in y | Y | yes) ;; *) echo "not moved"; exit 1 ;; esac
+      mkdir -p "$(dirname "$worktree_path")"
+      git -C "$repo_dir" worktree move "$elsewhere" "$worktree_path"
+      have_tree=1
+    fi
+  fi
+  if [ -z "$have_tree" ]; then
     # Resolve the branch BEFORE creating any directory, so a refusal leaves
     # nothing behind. Like git: a branch is only born with -b.
     local_ref="" remote_ref="" origin_down=""

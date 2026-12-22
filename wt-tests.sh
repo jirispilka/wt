@@ -60,6 +60,12 @@ cat >"$tmp/bin/gh" <<'SH'
     while read -r b sha; do [ "$b" = "$4" ] && printf '7\t%s\n' "$sha"; done <"$MERGED"
     exit 0
 }
+[ "$1 $2" = "api graphql" ] && { cat "$MYPRS"; exit; }
+case "$1 $2 $3" in
+"pr view 9") echo "OPEN false away"; exit ;;
+"pr view 10") echo "OPEN true free"; exit ;;
+"pr view "[0-9]*) exit 1 ;;
+esac
 [ "$1" = repo ] && { echo https://github.com/o/r; exit; }
 [ "$FAKE_PR_STATE" = NONE ] && exit 1
 case "$*" in *"-q .url"*) echo https://github.com/o/r/pull/7; exit ;; esac
@@ -91,7 +97,7 @@ jq -n --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)" '{at: (now | floor), sess
      repos: [], heads: [["", "feat-x"]], updated_at: $ts}]}' >"$tmp/cache/wt-status/cloud.json"
 box() { # <cmd…> — run with the fake HOME and the stubs
     env HOME="$tmp" XDG_CACHE_HOME="$tmp/cache" XDG_CONFIG_HOME="$tmp/config" \
-        XDG_RUNTIME_DIR="$tmp/run" LOG="$tmp/log" MERGED="$tmp/merged" PATH="$tmp/bin:$PATH" \
+        XDG_RUNTIME_DIR="$tmp/run" LOG="$tmp/log" MERGED="$tmp/merged" MYPRS="$tmp/myprs" PATH="$tmp/bin:$PATH" \
         FAKE_PR_STATE="${pr:-OPEN}" FAKE_ACTIVITY="${act-repo: feat-x}" \
         FAKE_SPACES="${spaces-}" "$@"
 }
@@ -128,10 +134,34 @@ google-chrome --profile-directory=Default --app=https://github.com/o/r/pull/7
 webstorm $wtp" "$rc
 $(sort "$tmp/log")"
 
+# wt add <pr number>, and the open PRs that have no worktree here. The branch is
+# often checked out by another tool already, which git refuses to share.
+git -C "$tmp/repo" remote add origin git@github.com:o/repo.git
+git -C "$tmp/repo" worktree add -q -b away "$tmp/t3/away"
+git -C "$tmp/repo" worktree add -q -b lost "$tmp/t3/lost"; rm -rf "$tmp/t3/lost"
+ours="$tmp/.worktrees/repo"
+printf '%s\t%s\t%s\t%s\n' 7 o/repo feat-x "has a worktree" 9 o/repo away "in t3" \
+    12 o/repo lost "folder gone" 5 o/other x "not cloned" >"$tmp/myprs"
+touch "$tmp/t3/away/new-file"
+git -C "$tmp/repo" branch free
+mkdir -p "$tmp/code" "$tmp/config/wt"
+echo "WT_REPOS=$tmp/code" >"$tmp/config/wt/config"
+git init -q "$tmp/code/no-origin"
+t "list shows homeless prs" "#9 repo away
+#12 repo lost" "$(box ./wt list | grep -oE '#(9|12|7|5) +[^ ]+ +[^ ]+' | tr -s ' ')"
+add() { (cd "$1" && box "$OLDPWD/wt" add "$2") >/dev/null 2>&1; }
+add "$tmp/repo" 9 </dev/null
+t "add pr: no answer, no move" "there" "$([ -d "$tmp/t3/away" ] && [ ! -e "$ours/away" ] && echo there)"
+echo y | add "$tmp/repo" 9
+t "add pr moves with its files" "moved" "$([ ! -e "$tmp/t3/away" ] && [ -f "$ours/away/new-file" ] && echo moved)"
+add "$tmp" 12 </dev/null
+t "add pr outside a repo, folder gone" "lost" "$(git -C "$ours/lost" branch --show-current 2>/dev/null)"
+t "add fork pr refused" "1" "$(add "$tmp/repo" 10; echo $?)"
+
 # wt clean: only a merged PR with nothing left behind goes, wherever the
 # worktree lives; a vanished folder loses its entry but never its branch
 r="$tmp/code/r"
-mkdir -p "$r" "$tmp/config/wt"; echo "WT_REPOS=$tmp/code" >"$tmp/config/wt/config"
+mkdir -p "$r"
 git -C "$r" init -q -b main
 git -C "$r" config user.name t; git -C "$r" config user.email t@t
 git -C "$r" commit -q --allow-empty -m x

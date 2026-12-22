@@ -78,7 +78,7 @@ _wt() {
                 branches=(${(f)"$(git -C $repo for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null)"})
                 branches+=(${(f)"$(git -C $repo for-each-ref --format='%(refname:strip=3)' refs/remotes/origin 2>/dev/null)"})
                 branches=(${(u)branches:#HEAD})
-                compadd -X 'existing branch (local or on origin)' -a branches
+                compadd -X 'existing branch (local or on origin), or a PR number' -a branches
             elif (( pos == 4 )) && [[ -n $newbranch ]]; then
                 # base-branch only means something for a branch being created
                 branches=(${(f)"$(git -C $repo for-each-ref --format='%(refname:short)' refs/heads refs/remotes 2>/dev/null)"})

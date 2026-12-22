@@ -27,6 +27,13 @@ and a click opens the PR (or "create PR"). `wt list` adds CI and review counts.
 Refreshes instantly on activity switch, else cached — GitHub is hit at most
 1/min for the current activity, 1/10min for background ones.
 
+## Starting from a PR
+
+`wt add 2070` opens the branch of PR #2070, from any folder if it is your own
+open PR. `wt list` shows your open PRs that have no activity yet. If T3 Code or
+Codex already has the branch checked out, `wt` offers to move that worktree here,
+uncommitted files included; that tool then no longer finds its folder.
+
 ## Cleaning up
 
 `wt clean` checks every worktree of your repos, including the ones T3 Code, Codex

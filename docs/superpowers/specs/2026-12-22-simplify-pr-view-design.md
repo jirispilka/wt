@@ -39,5 +39,3 @@ company-managed Chrome profile, which also holds the main window with many tabs.
   last saw their class on. `wt` re-applies its pin for 3 seconds to win.
 - If Chrome only has app windows open, opening the main window from there was not
   tested. The tabs did survive a later full restart.
-- `wt-agent-state` stays until its hooks are removed from `~/.claude/settings.json`:
-  deleting it first would make every hook fail.

@@ -180,7 +180,6 @@ local copy of the desktop file (`~/.local/share/applications/`) — a plain
 | `plasmoid/org.kde.wt.board/` | the Plasma 6 widget: renders one JSON card (title, subtitle, url, badge) from a command and resolves `ok/warn/error/dim` against the Plasma theme |
 | `wt-activity-watch` | daemon: selects the herdr space and force-refreshes status the moment you switch activities |
 | `wt-tests.sh` | self-check: session ids, the PR card, what `wt open` and `wt add` launch, `wt-cloud` parsing |
-| `wt-agent-state` | unused; kept only so Claude Code hooks from an older install keep working. Remove those from `~/.claude/settings.json`, then delete it |
 | `wt-activity-watch.service` | systemd user unit for the daemon (expects the step-1 symlink in `~/.local/bin`) |
 | `completions/_wt` | zsh tab completion (subcommands, branches, removable worktrees) |
 | `kwin/wt-activity-bind/` | KWin script: bind new windows to the current activity |

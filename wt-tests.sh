@@ -94,6 +94,10 @@ card() { pr=$1 box ./wt-status "$wtp" force | jq -c '[.title, .subtitle, .url, .
 t "card open"   '["T","#7 · repo","https://github.com/o/r/pull/7","open","dim"]' "$(card OPEN)"
 t "card merged" '["T","#7 · repo","https://github.com/o/r/pull/7","merged — wt remove?","ok"]' "$(card MERGED)"
 t "card no pr"  '["feat-x","repo","https://github.com/o/r/compare/feat-x?expand=1","no PR yet","dim"]' "$(card NONE)"
+# the panel widget: one command for whatever activity is current
+panel() { act=$1 box ./wt-status current | jq -c '[.branch, .number, .badge.text]'; }
+t "panel worktree" '["feat-x","#7","open"]' "$(card OPEN >/dev/null; panel "repo: feat-x")"
+t "panel plain activity" '["Work",null,null]' "$(panel Work)"
 t "list row is PR only" "T|open|PR #7 me" "$(WT_FORCE=1 box ./wt-status "$wtp" plain |
     sed -E $'s/\x1b\\[[0-9;]*m//g' | paste -sd'|')"
 

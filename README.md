@@ -134,6 +134,10 @@ cp "$REPO/config.example" ~/.config/wt/config   # then uncomment what you need
 Beyond the config file, in `wt` itself: the `addWidget` block sets widget
 geometry/refresh interval.
 
+To see the current activity and its PR in the panel, on every desktop: Add
+Widgets → "wt board" on the panel, then set its command to
+`<repo>/wt-status current` and its width in the widget settings.
+
 `wt` does not set the desktop wallpaper. The activity name, icon and
 description are the only KDE state it owns.
 

@@ -3,18 +3,22 @@
  *
  * The command prints:
  *   { "title": str, "subtitle": str, "url": str,
- *     "badge": {"text": str, "level": lvl} }
+ *     "branch": str, "number": str, "badge": {"text": str, "level": lvl} }
+ *
+ *   On a desktop: a card with title, subtitle and badge.
+ *   In a panel: one line with branch, number and badge.
  *
  *   lvl: ok | warn | error | dim | normal  — resolved to theme colors here,
  *   never hardcoded, so the widget follows the Plasma color scheme.
  *   Clicking the card opens url.
  *
- * Producer: `wt-status <worktree>`.
+ * Producer: `wt-status <worktree>` for a card, `wt-status current` for a panel.
  */
 import QtQuick
 import QtQuick.Layouts
 
 import org.kde.kirigami as Kirigami
+import org.kde.activities as Activities
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents
@@ -29,7 +33,25 @@ PlasmoidItem {
     readonly property string command: plasmoid.configuration.command || ""
 
     Plasmoid.backgroundHints: PlasmaCore.Types.DefaultBackground
-    preferredRepresentation: fullRepresentation
+    readonly property bool inPanel: Plasmoid.formFactor === PlasmaCore.Types.Horizontal
+                                    || Plasmoid.formFactor === PlasmaCore.Types.Vertical
+    preferredRepresentation: inPanel ? compactRepresentation : fullRepresentation
+
+    toolTipMainText: card.title || ""
+    toolTipSubText: [card.branch !== card.title ? card.branch : "", card.subtitle]
+                    .filter(t => !!t).join("\n")
+
+    // A panel outlives the activity it shows: name the new one at once, its PR
+    // follows when the command returns.
+    Activities.ActivityInfo {
+        activityId: ":current"
+        onNameChanged: {
+            if (!widget.inPanel)
+                return
+            widget.card = { title: name, branch: name.replace(/^[^:]+: /, "") }
+            runner.run(widget.command)
+        }
+    }
 
     function levelColor(level) {
         switch (level) {
@@ -70,6 +92,38 @@ PlasmoidItem {
         repeat: true
         triggeredOnStart: true
         onTriggered: runner.run(widget.command)
+    }
+
+    compactRepresentation: MouseArea {
+        // Fixed, or every activity switch would resize the task bar next to it.
+        Layout.minimumWidth: plasmoid.configuration.panelWidth
+        Layout.preferredWidth: plasmoid.configuration.panelWidth
+        Layout.maximumWidth: plasmoid.configuration.panelWidth
+        cursorShape: widget.card.url ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: if (widget.card.url) Qt.openUrlExternally(widget.card.url)
+
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: Kirigami.Units.smallSpacing
+            anchors.rightMargin: Kirigami.Units.smallSpacing
+            spacing: Kirigami.Units.smallSpacing * 2
+
+            PlasmaComponents.Label {
+                text: widget.err || widget.card.branch || ""
+                elide: Text.ElideRight
+                Layout.fillWidth: true
+            }
+            PlasmaComponents.Label {
+                text: widget.card.number || ""
+                visible: text !== ""
+                color: Kirigami.Theme.disabledTextColor
+            }
+            PlasmaComponents.Label {
+                text: widget.card.badge ? widget.card.badge.text : ""
+                visible: text !== ""
+                color: widget.levelColor(widget.card.badge ? widget.card.badge.level : "normal")
+            }
+        }
     }
 
     fullRepresentation: Item {

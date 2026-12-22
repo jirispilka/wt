@@ -5,6 +5,7 @@ import org.kde.kirigami as Kirigami
 Kirigami.FormLayout {
     property alias cfg_command: commandField.text
     property alias cfg_interval: intervalBox.value
+    property alias cfg_panelWidth: widthBox.value
 
     QQC.TextField {
         id: commandField
@@ -20,9 +21,17 @@ Kirigami.FormLayout {
         stepSize: 1000
     }
 
+    QQC.SpinBox {
+        id: widthBox
+        Kirigami.FormData.label: i18n("Width in a panel (px):")
+        from: 100
+        to: 1000
+        stepSize: 20
+    }
+
     QQC.Label {
         Kirigami.FormData.label: ""
-        text: i18n("The command must print one JSON card:\ntitle, subtitle, url, badge.")
+        text: i18n("The command must print one JSON card:\ntitle, subtitle, url, branch, number, badge.")
         opacity: 0.7
         wrapMode: Text.WordWrap
     }

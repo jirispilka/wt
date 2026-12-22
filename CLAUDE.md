@@ -38,7 +38,8 @@ It does two fragile things worth knowing before you refactor:
 
 **One producer, one renderer.** `wt-status <worktree>` prints one JSON *card*; the
 `org.kde.wt.board` plasmoid renders it and knows nothing else. The contract is at the top of
-`plasmoid/.../ui/main.qml`: `{title, subtitle, url, badge}`. Producers emit semantic
+`plasmoid/.../ui/main.qml`: `{title, subtitle, url, branch, number, badge}`. On a
+desktop it draws a card, in a panel one line of fixed width (fed by `wt-status current`). Producers emit semantic
 **levels** (`ok/warn/error/dim/normal`), never colors; `levelColor()` resolves them against
 the Plasma theme. All quoting is done by `jq`, never by hand.
 
@@ -64,7 +65,7 @@ creates. Chrome pages open as `--app` windows because normal windows would displ
 window in Chrome's session restore; their window class is `chrome-<host>__<path>-<profile>`,
 which is how the pin script tells them from the main window.
 
-**Caching.** `wt-status` writes `$XDG_CACHE_HOME/wt-status/<cksum>.v4.json` plus `.desc`
+**Caching.** `wt-status` writes `$XDG_CACHE_HOME/wt-status/<cksum>.v5.json` plus `.desc`
 and `.icon` siblings. The widget ticks every ~5s but almost always hits the cache: GitHub is
 touched at most every 55s for the current activity, 10 min for inactive ones, immediately
 with `force` (what `wt-activity-watch` fires on activity switch). **Bump the `.vN` in

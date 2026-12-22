@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# wt-status <worktree-path> [force|plain|preview] — one-glance branch status.
+# wt-status <worktree-path>|current [force|plain|preview] — one-glance branch status.
+# "current" is the current activity's worktree, or just its name if it has none.
 #
 # Composition model: every surface leads with a VERDICT ("what's the next
 # action for this branch"), then FACTS (PR, CI counts, reviews).
-#   widget  (default): one JSON card {title, subtitle, url, badge} for the plasmoid
+#   widget  (default): one JSON card for the plasmoid, see its main.qml
 #   activity desc/icon: plain 2-line text + a state icon (Meta+Q switcher)
 #   plain   : PR title line (empty if none), then ANSI-styled 2-line summary (wt list)
 #   preview : like plain but cache-only — never gh, never qdbus (wt switch)
@@ -14,7 +15,7 @@ set -uo pipefail
 
 script_dir="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 
-path="${1:?usage: wt-status <worktree-path> [force|plain|preview]}"
+path="${1:?usage: wt-status <worktree-path>|current [force|plain|preview]}"
 mode="${2:-}"
 nl=$'\n'
 
@@ -23,14 +24,24 @@ bail() { # <msg> — plain/preview output always leads with the title line
     echo "$1"; exit 0
 }
 
+am="org.kde.ActivityManager"
+amp="/ActivityManager/Activities"
+ami="org.kde.ActivityManager.Activities"
+
+if [ "$path" = current ]; then
+    act_name=$(qdbus6 "$am" "$amp" "$ami.ActivityName" \
+        "$(qdbus6 "$am" "$amp" "$ami.CurrentActivity" 2>/dev/null)" 2>/dev/null)
+    path="$HOME/.worktrees/${act_name%%: *}/${act_name#*: }"
+    if [ "${act_name%%: *}" = "$act_name" ] || [ ! -d "$path" ]; then
+        jq -cn --arg name "$act_name" '{title: $name, branch: $name}'
+        exit 0
+    fi
+fi
+
 cd "$path" 2>/dev/null || bail "worktree gone: $path"
 
 branch=$(git branch --show-current 2>/dev/null)
 [ -n "$branch" ] || bail "detached HEAD"
-
-am="org.kde.ActivityManager"
-amp="/ActivityManager/Activities"
-ami="org.kde.ActivityManager.Activities"
 
 # Find the "<repo>: <branch>" activity this worktree belongs to (empty if none).
 # Skipped in preview/plain modes — display-only callers don't write the
@@ -118,7 +129,7 @@ cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/wt-status"
 mkdir -p "$cache_dir"
 # the version is bumped whenever the card changes shape: an old cache must not
 # reach a widget that expects the new one
-cache_file="$cache_dir/$(printf %s "$path" | cksum | cut -d' ' -f1).v4.json"
+cache_file="$cache_dir/$(printf %s "$path" | cksum | cut -d' ' -f1).v5.json"
 touch "$cache_file.run"    # heartbeat: proves the widget tick is alive
 
 compose() { # <card-json> <verdict> <facts> <icon> — emit for the current mode
@@ -177,8 +188,9 @@ finish() { # <title> <subtitle> <url> <verdict> <facts> <icon> — cache, then e
     # Levels, not colors: the widget resolves them against the Plasma theme.
     # jq does all the quoting.
     local card
-    card=$(jq -cn --arg title "$1" --arg subtitle "$2" --arg url "$3" --arg verdict "$4" '
-        {title: $title, subtitle: $subtitle, url: $url,
+    card=$(jq -cn --arg title "$1" --arg subtitle "$2" --arg url "$3" --arg verdict "$4" \
+        --arg branch "$branch" --arg number "${pr_number:-}" '
+        {title: $title, subtitle: $subtitle, url: $url, branch: $branch, number: $number,
          badge: {text: ($verdict | sub("^[^ ]+ "; "")),
                  level: ($verdict | if test("✅|🟣") then "ok"
                                     elif test("❌|⛔") then "error"

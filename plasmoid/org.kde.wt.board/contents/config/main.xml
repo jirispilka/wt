@@ -13,5 +13,9 @@
       <label>Milliseconds between runs</label>
       <default>5000</default>
     </entry>
+    <entry name="panelWidth" type="int">
+      <label>Width in a panel, in pixels</label>
+      <default>300</default>
+    </entry>
   </group>
 </kcfg>

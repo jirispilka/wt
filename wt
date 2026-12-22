@@ -34,7 +34,7 @@ usage() {
   echo "usage: wt add [repo] <branch> | -b <new-branch> [base] | <session-id>" >&2
   echo "       wt remove [-f] [[repo] <branch-name> | <number>]" >&2
   echo "       wt list [-f] | wt switch [number] | wt restore <number>" >&2
-  echo "       wt open herdr|t3 | wt cloud | wt dashboard" >&2
+  echo "       wt open herdr|t3 | wt clean | wt cloud | wt dashboard" >&2
   echo "run 'wt --help' for details" >&2
   exit 1
 }
@@ -52,6 +52,7 @@ USAGE
   wt switch [number]                              fzf picker, or jump to entry n
   wt restore <number>                             reopen entry n's windows in its activity
   wt open herdr|t3                                current activity's worktree in that app
+  wt clean                                        remove finished worktrees, asks first
   wt cloud [--all]                                claude.ai/code sessions, urgent first
   wt dashboard                                    (re)install every PR card
 
@@ -104,6 +105,13 @@ OPEN
   herdr: select the space named "<repo>: <branch>", or create it in the worktree.
   t3: open the worktree as a T3 Code project. Both apps must be running. Switching
   activity selects the herdr space by itself (wt-activity-watch).
+
+CLEAN
+  Looks at every worktree of every repo under $WT_REPOS or ~/.worktrees, whichever
+  tool made it. Offers to remove the ones whose PR is merged (with the branch),
+  and the entries whose folder is gone (an unmerged branch stays). Kept and listed: merged
+  ones with uncommitted files, commits the PR does not have, or a program running
+  inside. Everything else is only counted.
 
 CLOUD
   Recent sessions, 'needs you' (a live prompt) first, then failed, working,
@@ -196,11 +204,80 @@ open_t3() { # <worktree-path>
   "$t3" app "$1"
 }
 
+list_repos() { # main checkouts wt knows: under $WT_REPOS, or behind a worktree
+  local d g
+  {
+    for d in $WT_REPOS; do # unquoted: space-separated list
+      for g in "$d"/*/.git; do
+        [ -d "$g" ] && realpath "${g%/.git}" # a .git file is a linked worktree
+      done
+    done
+    list_worktrees | while IFS= read -r d; do
+      g=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) &&
+        realpath "${g%/.git}"
+    done
+  } | sort -u
+}
+
+busy_in() { # <dir> — the name of a program working in it; an idle shell is none
+  local cwd p c
+  # one find for all of /proc: a readlink per process and worktree took seconds
+  while IFS=$'\t' read -r cwd p; do
+    case "$cwd" in
+    "$1" | "$1"/*)
+      c=$(cat "$p/comm" 2>/dev/null) || continue
+      case "$c" in zsh | bash | fish | sh) ;; *) echo "$c"; return ;; esac
+      ;;
+    esac
+  done < <(find /proc -maxdepth 2 -path '/proc/[0-9]*/cwd' -printf '%l\t%h\n' 2>/dev/null)
+}
+
+clean_verdict() { # <repo> <worktree> <branch or ""> <gone or ""> <head> -> "<verdict>\t<reason>"
+  local pr="" num sha tip dirty prog
+  if [ -z "$3" ] && [ -n "$4" ]; then
+    # detached: this entry may be the only thing that still holds its commits
+    [ -n "$(git -C "$1" for-each-ref --count=1 --contains "$5" 2>/dev/null)" ] &&
+      printf 'gone\tfolder is gone, commits are on a branch\n' ||
+      printf 'keep\tfolder is gone, but its commits are on no branch\n'
+    return
+  fi
+  if [ -n "$3" ]; then
+    pr=$(cd "$1" && timeout 20 gh pr list --head "$3" --state merged --limit 1 \
+      --json number,headRefOid -q '.[] | "\(.number)\t\(.headRefOid)"' 2>/dev/null) || {
+      [ -n "$4" ] && printf 'gone\tfolder is gone, branch stays\n' || printf 'unknown\t\n'
+      return
+    }
+  fi
+  if [ -n "$pr" ]; then
+    IFS=$'\t' read -r num sha <<<"$pr"
+    tip=$(git -C "$1" rev-parse --verify -q "refs/heads/$3") || tip=""
+    # Squash merges never look merged to git, so compare with what the PR held.
+    # An unknown sha fails too: then we cannot tell, and the branch is kept.
+    git -C "$1" merge-base --is-ancestor "$tip" "$sha" 2>/dev/null || {
+      [ -n "$4" ] && printf 'gone\tfolder is gone, branch stays\n' ||
+        printf 'keep\tPR #%s merged, but the branch has other commits\n' "$num"
+      return
+    }
+  fi
+  if [ -n "$4" ]; then
+    [ -n "$pr" ] && printf 'merged\tPR #%s merged, folder is gone\n' "$num" ||
+      printf 'gone\tfolder is gone, branch stays\n'
+  elif [ -z "$pr" ]; then
+    printf 'open\t\n'
+  elif ! dirty=$(git -C "$2" status --porcelain 2>/dev/null) || [ -n "$dirty" ]; then
+    printf 'keep\tPR #%s merged, but it has uncommitted files\n' "$num"
+  elif prog=$(busy_in "$2") && [ -n "$prog" ]; then
+    printf 'keep\tPR #%s merged, but %s is running in it\n' "$num" "$prog"
+  else
+    printf 'merged\tPR #%s merged\n' "$num"
+  fi
+}
+
 [ $# -ge 1 ] || usage
 cmd="$1"
 shift
 case "$cmd" in
-add | remove | list | switch | restore | open | cloud | dashboard) ;;
+add | remove | list | switch | restore | open | clean | cloud | dashboard) ;;
 -h | --help | help) help ;;
 *) usage ;;
 esac
@@ -442,6 +519,89 @@ open)
   *) usage ;;
   esac
   exit
+  ;;
+clean)
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  repos=() paths=() branches=()
+  add_entry() { # one porcelain record; the first one is the main checkout
+    [ -n "$path" ] && [ -z "$locked" ] && [ "$nth" -gt 1 ] || return 0
+    local i=${#paths[@]}
+    repos+=("$repo") paths+=("$path") branches+=("$branch")
+    while [ "$(jobs -rp | wc -l)" -ge 8 ]; do wait -n || true; done
+    clean_verdict "$repo" "$path" "$branch" "$gone" "$sha" >"$tmp/$i" &
+  }
+  while IFS= read -r repo; do
+    path="" nth=0
+    while IFS= read -r line; do
+      case "$line" in
+      "worktree "*) path="${line#worktree }" branch="" gone="" locked="" sha="" nth=$((nth + 1)) ;;
+      "HEAD "*) sha="${line#HEAD }" ;;
+      "branch "*) branch="${line#branch refs/heads/}" ;;
+      prunable*) gone=1 ;;
+      locked*) locked=1 ;;
+      "") add_entry; path="" ;;
+      esac
+    done < <(git -C "$repo" worktree list --porcelain 2>/dev/null; echo)
+  done < <(list_repos)
+  wait
+
+  doomed=() open=0 unknown=0
+  for want in merged gone keep; do
+    head=""
+    for i in "${!paths[@]}"; do
+      IFS=$'\t' read -r verdict reason <"$tmp/$i" || verdict=unknown
+      case "$want:$verdict" in
+      keep:open) open=$((open + 1)) ;;
+      keep:unknown) unknown=$((unknown + 1)) ;;
+      esac
+      [ "$verdict" = "$want" ] || continue
+      if [ "$want" = keep ]; then
+        [ -n "$head" ] || printf '\n%skept%s\n' "$bold" "$rst"
+      else
+        [ "${#doomed[@]}" -gt 0 ] || printf '%sto remove%s\n' "$bold" "$rst"
+        doomed+=("$i")
+      fi
+      head=1
+      printf '  %s: %s  %s%s · %s%s\n' "$(basename "${repos[i]}")" "${branches[i]:-(detached)}" \
+        "$dim" "$reason" "${paths[i]/#"$HOME"/\~}" "$rst"
+    done
+  done
+  [ "$open" -eq 0 ] || printf '\n%s others have no merged PR and stay\n' "$open"
+  [ "$unknown" -eq 0 ] || printf '\n%s could not be checked on GitHub and stay\n' "$unknown"
+  [ "${#doomed[@]}" -gt 0 ] || {
+    printf '\nnothing to remove\n'
+    exit 0
+  }
+  printf '\n'
+  read -r -p "Remove ${#doomed[@]}? [y/N] " answer || answer=""
+  case "$answer" in y | Y | yes) ;; *) echo "nothing removed"; exit 0 ;; esac
+
+  rc=0
+  for i in "${doomed[@]}"; do
+    repo="${repos[i]}" path="${paths[i]}" branch="${branches[i]}"
+    IFS=$'\t' read -r verdict _ <"$tmp/$i"
+    # never --force: git then still refuses if files appeared since the check
+    case "$path" in
+    "$HOME/.worktrees/"*)
+      if [ -d "$path" ]; then # takes the activity and its windows along
+        (cd "$path" && "$script_dir/wt" remove) >/dev/null
+      else
+        git -C "$repo" worktree remove "$path"
+      fi
+      ;;
+    *) git -C "$repo" worktree remove "$path" ;;
+    esac || {
+      echo "wt: could not remove $path" >&2
+      rc=1
+      continue
+    }
+    # -D is safe here: clean_verdict checked that the PR has every commit
+    [ "$verdict" != merged ] || ! git -C "$repo" show-ref --verify -q "refs/heads/$branch" ||
+      git -C "$repo" branch -q -D "$branch" || rc=1
+    echo "removed ${path/#"$HOME"/\~}"
+  done
+  exit $rc
   ;;
 dashboard)
   # Install/repair the PR card on each worktree activity. Separate from 'wt add'

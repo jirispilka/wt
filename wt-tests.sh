@@ -55,6 +55,11 @@ git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
 git -C "$tmp/repo" worktree add -q -b feat-x "$wtp"
 cat >"$tmp/bin/gh" <<'SH'
 #!/bin/sh
+[ "$1 $2 $3" = "pr list --head" ] && {
+    # merged PRs, one "<branch> <head sha>" per line
+    while read -r b sha; do [ "$b" = "$4" ] && printf '7\t%s\n' "$sha"; done <"$MERGED"
+    exit 0
+}
 [ "$1" = repo ] && { echo https://github.com/o/r; exit; }
 [ "$FAKE_PR_STATE" = NONE ] && exit 1
 case "$*" in *"-q .url"*) echo https://github.com/o/r/pull/7; exit ;; esac
@@ -86,7 +91,7 @@ jq -n --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)" '{at: (now | floor), sess
      repos: [], heads: [["", "feat-x"]], updated_at: $ts}]}' >"$tmp/cache/wt-status/cloud.json"
 box() { # <cmd…> — run with the fake HOME and the stubs
     env HOME="$tmp" XDG_CACHE_HOME="$tmp/cache" XDG_CONFIG_HOME="$tmp/config" \
-        XDG_RUNTIME_DIR="$tmp/run" LOG="$tmp/log" PATH="$tmp/bin:$PATH" \
+        XDG_RUNTIME_DIR="$tmp/run" LOG="$tmp/log" MERGED="$tmp/merged" PATH="$tmp/bin:$PATH" \
         FAKE_PR_STATE="${pr:-OPEN}" FAKE_ACTIVITY="${act-repo: feat-x}" \
         FAKE_SPACES="${spaces-}" "$@"
 }
@@ -122,6 +127,36 @@ google-chrome --profile-directory=Default --app=https://claude.ai/code/session_0
 google-chrome --profile-directory=Default --app=https://github.com/o/r/pull/7
 webstorm $wtp" "$rc
 $(sort "$tmp/log")"
+
+# wt clean: only a merged PR with nothing left behind goes, wherever the
+# worktree lives; a vanished folder loses its entry but never its branch
+r="$tmp/code/r"
+mkdir -p "$r" "$tmp/config/wt"; echo "WT_REPOS=$tmp/code" >"$tmp/config/wt/config"
+git -C "$r" init -q -b main
+git -C "$r" config user.name t; git -C "$r" config user.email t@t
+git -C "$r" commit -q --allow-empty -m x
+for b in done dirty ahead open gone busy; do
+    git -C "$r" worktree add -q -b "$b" "$tmp/away/$b"
+    git -C "$tmp/away/$b" commit -q --allow-empty -m "$b"   # never on main: a squash merge
+    [ "$b" = open ] || [ "$b" = gone ] || echo "$b $(git -C "$r" rev-parse "$b")"
+done >"$tmp/merged"
+echo "feat-x $(git -C "$tmp/repo" rev-parse feat-x)" >>"$tmp/merged"
+touch "$tmp/away/dirty/new-file"
+git -C "$tmp/away/ahead" commit -q --allow-empty -m "after the merge"
+git -C "$r" worktree add -q --detach "$tmp/away/orphan" main
+git -C "$tmp/away/orphan" commit -q --allow-empty -m "on no branch"
+rm -rf "$tmp/away/gone" "$tmp/away/orphan"
+(cd "$tmp/away/busy" && exec tail -f /dev/null) & busy=$!
+left() { git -C "$r" worktree list --porcelain | sed -n 's|^worktree .*/away/||p' | sort | paste -sd' '
+         git -C "$r" for-each-ref --format='%(refname:short)' refs/heads | paste -sd' '; }
+echo n | box ./wt clean >/dev/null 2>&1
+t "clean asks first" "ahead busy dirty done gone open orphan
+ahead busy dirty done gone main open" "$(left)"
+echo y | box ./wt clean >/dev/null 2>&1
+t "clean keeps unmerged work" "ahead busy dirty open orphan
+ahead busy dirty gone main open" "$(left)"
+t "clean removes wt's own" "gone" "$([ -d "$wtp" ] || echo gone)"
+kill "$busy"
 
 # wt-cloud's normalize(): the private-API shape, from a real (redacted) response
 python3 - <<'PY' || fail=1

@@ -27,6 +27,13 @@ and a click opens the PR (or "create PR"). `wt list` adds CI and review counts.
 Refreshes instantly on activity switch, else cached — GitHub is hit at most
 1/min for the current activity, 1/10min for background ones.
 
+## Cleaning up
+
+`wt clean` checks every worktree of your repos, including the ones T3 Code, Codex
+or Cursor made. It lists those whose PR is merged and entries whose folder is
+gone, asks once, and removes them. A merged one stays if it has uncommitted
+files, commits the PR does not have, or a program running in it.
+
 ## Coding agents
 
 `wt` does not track agents, watch them in herdr or T3 Code. It opens the
@@ -173,7 +180,7 @@ local copy of the desktop file (`~/.local/share/applications/`) — a plain
 
 | File | Purpose |
 |---|---|
-| `wt` | main command: `add [-b]` / `remove [-f]` / `list` / `switch [n]` / `open` / `cloud` / `dashboard` (see `wt --help`) |
+| `wt` | main command: `add [-b]` / `remove [-f]` / `list` / `switch [n]` / `open` / `clean` / `cloud` / `dashboard` (see `wt --help`) |
 | `wt-status` | renders PR/CI/review status: one JSON card for the widget, plain ANSI text for `wt list` and the activity description; caches in `~/.cache/wt-status/` |
 | `wt-cloud` | claude.ai/code session list: `list` / `lookup <branch> [repo]` / `branch <session>` / `raw` / `refresh`; ~30s snapshot in `~/.cache/wt-status/cloud.json` |
 | `config.example` | annotated template for `~/.config/wt/config` |

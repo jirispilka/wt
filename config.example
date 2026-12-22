@@ -9,21 +9,18 @@
 # IDE opened on the worktree, run as: $WT_IDE <worktree-path>. May carry flags.
 #WT_IDE="webstorm"
 
-# Chrome --profile-directory. Make a dedicated profile so wt windows don't
-# clobber your personal session-restore; find its directory name in
+# Chrome --profile-directory. Your main profile is fine: wt only opens app
+# windows, which leave its session restore alone. Directory names are in
 # ~/.config/google-chrome/Local State ("Profile 2", "Profile 8", ...).
 #WT_CHROME_PROFILE="Default"
 
-# Extra Chrome tabs opened in every new worktree, space-separated.
-#WT_URLS="https://console.apify.com"
-
-# Plain activity where 'wt dashboard' puts the cloud-session card.
+# Plain activity listed first in 'wt list'.
 #WT_DASHBOARD_ACTIVITY="Work"
 
 # Window classes pinned to the new activity. If you change WT_IDE, put its
 # window class here (find it: qdbus6 org.kde.KWin /KWin queryWindowInfo, then
-# click the window).
-#WT_WINDOW_CLASSES="jetbrains-webstorm org.wezfurlong.wezterm google-chrome"
+# click the window). The Chrome app windows are always pinned.
+#WT_WINDOW_CLASSES="jetbrains-webstorm"
 
 # Per-repo color, so repos are told apart in 'wt list' (tinted name + emoji)
 # and in the activity switcher (a folder-<color> icon — the activity NAME is a
@@ -35,11 +32,6 @@
 # (instantly with 'wt add'/'wt dashboard', which also paint it right away).
 #WT_REPO_MARKS="wt:green:🌳 apify-mcp-server:violet"
 
-# Card sizes on the desktop, "<width> <height>" in pixels. A desktop applet is
-# sized once when it is created and never grows into its content, so these are
-# the whole layout; re-run 'wt dashboard' after changing them. Wider buys less
-# eliding on both cards. Taller only helps the cloud card (its list grows with
-# the session count and scrolls past the bottom) — the branch card is a fixed
-# 7 rows, so extra height is just blank space.
-#WT_CARD_CLOUD="1240 760"
-#WT_CARD_BRANCH="1000 170"
+# Card size on the desktop, "<width> <height>" in pixels. A desktop applet is
+# sized once when it is created; re-run 'wt dashboard' after changing it.
+#WT_CARD_BRANCH="900 90"

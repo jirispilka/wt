@@ -5,13 +5,11 @@
 - a git worktree at `~/.worktrees/<repo>/fix/timeout`
 - a KDE Activity `<repo>: fix/timeout` — its name, icon and description are the
   only Plasma state `wt` writes; your wallpaper is yours
-- wezterm, your IDE and Chrome (dedicated profile; tabs: the branch's PR,
-  claude.ai/code, your `WT_URLS`) opened in the worktree and pinned to the
-  activity — new windows you open there stay there, which Plasma/Wayland
-  doesn't do on its own
-- a status card on that desktop: what to do next, then PR / CI / reviews /
-  uncommitted+unpushed / linked issues, plus what your coding agents are doing
-  right now
+- your IDE and two Chrome app windows (the branch's PR, claude.ai) opened in the
+  worktree and pinned to the activity — new windows you open there stay there,
+  which Plasma/Wayland doesn't do on its own
+- a herdr space in the worktree; T3 Code on request
+- a card on that desktop: PR title, number and status
 
 `Meta+Tab`, KRunner, `wt switch` (fzf) or `Meta+1..6` switch branch, desktop,
 windows and status all at once. `wt remove` closes the windows, removes
@@ -23,42 +21,45 @@ Command semantics, session flags, edge cases: `wt --help`.
 
 Every surface — widget, `wt list` row, the activity's icon and description in
 the `Meta+Q` switcher — leads with a verdict, "what's the next action":
-`! codex needs you`, `✘ merge conflicts`, `✘ CI failing · 1/2`,
-`⧗ waiting on 2 reviews`, `✔ ready to merge`, `merged — wt remove?`. Facts
-follow in a fixed row skeleton: `agent` · `local` (`3 uncommitted · 2 unpushed`,
-live — catches "agent finished but never pushed") · `pr` (link, state,
-`+603 −2259`) · `title` · `ci` (failing check by name) · `rev` (`✔MQ37 ○alice`)
-· `issues`. Refreshes instantly on activity switch, else cached — GitHub is hit
-at most 1/min for the current activity, 1/10min for background ones.
+`merge conflicts`, `CI failing · 1/2`, `waiting on 2 reviews`,
+`ready to merge`, `merged — wt remove?`. The card adds the PR title and number,
+and a click opens the PR (or "create PR"). `wt list` adds CI and review counts.
+Refreshes instantly on activity switch, else cached — GitHub is hit at most
+1/min for the current activity, 1/10min for background ones.
 
 ## Coding agents
 
-The card's `agent` row is live (~5s): Claude Code via hooks (`wt-agent-state`;
-busy/blocked/idle), Codex hook-free (rollout write age; a wezterm pane titled
-"Action Required" = blocked), Cursor hook-free (chat-dir write age, no blocked
-detection). A working or blocked agent overrides the verdict — it's the
-branch's current actor. A cloud session is the exception once the PR is merged
-or closed: it may have moved on to its next branch, so it's shown as a fact.
+`wt` does not track agents, watch them in herdr or T3 Code. It opens the
+worktree there, for the activity you are in:
 
-claude.ai/code cloud sessions count too: `wt cloud` lists them urgent-first
-(`needs you` / `failed` / `working` / `your turn` / `done`) with branch, age,
-and the session's own "where I left off" line; branches are OSC-8 links.
-A worktree is tied to the session that owns its branch (auto-detected from
-the live list or the PR body, or set with `--session`), giving the card a
-`cloud your turn 11h` chip and Chrome that session as a tab. `wt add
-<session-id|URL>` starts from the other end: checks out whatever branch the
-session works on, creating it locally if the session never pushed it.
-`wt dashboard` puts the session list on a desktop as a card —
-`local` badge on branches you have checked out, hover button to switch or
-`wt add` — and reinstalls every branch card, so it's the one command for
-fixing widgets.
+- `wt open herdr` selects the space named `<repo>: <branch>`, or creates it.
+  `wt add` does this for you, and switching activity selects the space.
+- `wt open t3` opens the worktree as a T3 Code project.
+
+Both apps are one window shared by all activities: right-click the title bar →
+Activities → All Activities, once per app. `wt remove` leaves the herdr space
+open, because closing it would end its agents.
+
+`wt cloud` lists claude.ai/code sessions urgent-first (`needs you` / `failed` /
+`working` / `your turn` / `done`) with branch, age, and the session's own "where
+I left off" line. `wt add <session-id|URL>` checks out whatever branch the
+session works on, creating it locally if the session never pushed it. The
+session tied to a branch is what the claude.ai window opens.
+
+## Chrome
+
+The PR and claude.ai open as app windows (`--app`), one page each. Chrome
+restores only the normal windows that were open last. A normal `wt` window that
+outlived your main window would therefore cost it all its tabs. App windows do
+not count, so your main profile is safe to use. `wt remove` never closes a normal
+Chrome window, even one opened in that activity.
 
 ## Requirements
 
 KDE Plasma 6 (Wayland), `git`, `gh` (authenticated), `jq`, `python3`, `qdbus6`,
-Google Chrome, zsh (for completion), and wezterm — the terminal is not
-configurable: codex blocked-detection reads wezterm pane titles. The IDE is
-(`WT_IDE`, default `webstorm` — any command taking a directory works).
+Google Chrome and zsh (for completion). Optional: the herdr desktop app
+(`herdr-app`) and T3 Code. The IDE is configurable (`WT_IDE`, default `webstorm`
+— any command taking a directory works).
 
 ## Install
 
@@ -74,7 +75,7 @@ ln -sfn "$REPO/wt-activity-watch" ~/.local/bin/wt-activity-watch
 # 2. the wt board widget (plasmashell caches QML — restart it after any plasmoid edit)
 ln -sfn "$REPO/plasmoid/org.kde.wt.board" ~/.local/share/plasma/plasmoids/org.kde.wt.board
 systemctl --user restart plasma-plasmashell    # discovers the new applet
-wt dashboard                                   # place the cards
+wt dashboard                                   # place the PR cards
 
 # 3. zsh completion — add BEFORE the oh-my-zsh/compinit line in ~/.zshrc:
 #    fpath=($REPO/completions $fpath)
@@ -92,22 +93,10 @@ qdbus6 org.kde.KWin /KWin org.kde.KWin.reconfigure
 # 6. wezterm: new tabs follow the pane's cwd — add to ~/.zshrc (after plugins):
 #    [[ $TERM_PROGRAM == WezTerm && -r /etc/profile.d/wezterm.sh ]] && source /etc/profile.d/wezterm.sh
 
-# 7. Claude Code agent-status hooks (jq appends to existing hooks, backup kept):
-cp ~/.claude/settings.json ~/.claude/settings.json.bak
-jq --arg repo "$REPO" 'def h(cmd): {"hooks":[{"type":"command","command":cmd,"timeout":10}]};
-    def hm(cmd): {"matcher":"*","hooks":[{"type":"command","command":cmd,"timeout":10}]};
-    .hooks.SessionStart      = (.hooks.SessionStart // [])      + [h($repo + "/wt-agent-state idle")] |
-    .hooks.UserPromptSubmit  = (.hooks.UserPromptSubmit // [])  + [h($repo + "/wt-agent-state busy")] |
-    .hooks.PermissionRequest = (.hooks.PermissionRequest // []) + [hm($repo + "/wt-agent-state blocked")] |
-    .hooks.PostToolUse       = (.hooks.PostToolUse // [])       + [hm($repo + "/wt-agent-state busy")] |
-    .hooks.Stop              = (.hooks.Stop // [])              + [h($repo + "/wt-agent-state idle")] |
-    .hooks.SessionEnd        = (.hooks.SessionEnd // [])        + [h($repo + "/wt-agent-state end")]
-' ~/.claude/settings.json > /tmp/s.json && mv /tmp/s.json ~/.claude/settings.json
-
-# 8. Meta+1..6 -> wt switch 1..6 (KDE global shortcuts)
-#    8a. free the keys MANUALLY first: System Settings -> Keyboard -> Shortcuts
+# 7. Meta+1..6 -> wt switch 1..6 (KDE global shortcuts)
+#    7a. free the keys MANUALLY first: System Settings -> Keyboard -> Shortcuts
 #        -> Plasma -> "Activate Task Manager Entry 1..N" -> remove Meta+N -> Apply
-#    8b. create launchers and bind (safe API; grant is the key code, [0] = refused):
+#    7b. create launchers and bind (safe API; grant is the key code, [0] = refused):
 for n in 1 2 3 4 5 6; do
   printf '[Desktop Entry]\nType=Application\nName=wt switch %d\nExec=%s/wt switch %d\nNoDisplay=true\n' \
     "$n" "$REPO" "$n" > ~/.local/share/applications/wt-switch-$n.desktop
@@ -136,13 +125,11 @@ cp "$REPO/config.example" ~/.config/wt/config   # then uncomment what you need
 |---|---|---|
 | `WT_REPOS` | *(empty)* | parent dirs searched when the repo is a bare name, space-separated — makes `wt add apify-mcp-server fix/x` work from anywhere; first hit wins |
 | `WT_IDE` | `webstorm` | IDE command, run as `$WT_IDE <worktree-path>`; may carry flags |
-| `WT_CHROME_PROFILE` | `Default` | Chrome `--profile-directory`. Make a dedicated profile so wt windows can't clobber your personal session-restore; directory names are in `~/.config/google-chrome/Local State` |
-| `WT_URLS` | *(empty)* | extra Chrome tabs per worktree, space-separated |
-| `WT_DASHBOARD_ACTIVITY` | `Work` | plain activity that gets the cloud-session card |
-| `WT_WINDOW_CLASSES` | `jetbrains-webstorm org.wezfurlong.wezterm google-chrome` | window classes pinned to the new activity — change alongside `WT_IDE` |
+| `WT_CHROME_PROFILE` | `Default` | Chrome `--profile-directory`; directory names are in `~/.config/google-chrome/Local State` |
+| `WT_DASHBOARD_ACTIVITY` | `Work` | plain activity listed first |
+| `WT_WINDOW_CLASSES` | `jetbrains-webstorm` | window classes pinned to the new activity — change alongside `WT_IDE`. The Chrome app windows are always pinned |
 | `WT_REPO_MARKS` | *(empty)* | pin a repo's color, `"<repo>:<color>[:<emoji>]"` space-separated — e.g. `"wt:green:🌳 apify-mcp-server:violet"`. Colors: `red orange yellow green blue violet brown grey`. Unlisted repos get a stable color from their name |
-| `WT_CARD_CLOUD` | `1240 760` | cloud card size, `"<width> <height>"` px. Taller shows more sessions (the list scrolls past the bottom) |
-| `WT_CARD_BRANCH` | `1000 170` | branch card size, `"<width> <height>"` px. Wider means less eliding; it's a fixed 7 rows, so extra height is blank |
+| `WT_CARD_BRANCH` | `900 90` | card size, `"<width> <height>"` px |
 
 Beyond the config file, in `wt` itself: the `addWidget` block sets widget
 geometry/refresh interval.
@@ -182,14 +169,14 @@ local copy of the desktop file (`~/.local/share/applications/`) — a plain
 
 | File | Purpose |
 |---|---|
-| `wt` | main command: `add [-b]` / `remove [-f]` / `list` / `switch [n]` / `cloud` / `dashboard` (see `wt --help`) |
-| `wt-status` | renders PR/CI/review/agent status: one JSON card for the widget, plain ANSI text for `wt list` and the activity description; caches in `~/.cache/wt-status/` |
-| `wt-cloud` | claude.ai/code session list: `list` / `lookup <branch> [repo]` / `branch <session>` / `json` / `raw` / `refresh`; ~30s snapshot in `~/.cache/wt-status/cloud.json` |
+| `wt` | main command: `add [-b]` / `remove [-f]` / `list` / `switch [n]` / `open` / `cloud` / `dashboard` (see `wt --help`) |
+| `wt-status` | renders PR/CI/review status: one JSON card for the widget, plain ANSI text for `wt list` and the activity description; caches in `~/.cache/wt-status/` |
+| `wt-cloud` | claude.ai/code session list: `list` / `lookup <branch> [repo]` / `branch <session>` / `raw` / `refresh`; ~30s snapshot in `~/.cache/wt-status/cloud.json` |
 | `config.example` | annotated template for `~/.config/wt/config` |
-| `plasmoid/org.kde.wt.board/` | the Plasma 6 widget both cards render in: takes one JSON card on stdout from any command, resolves `ok/warn/error/info/dim` levels against the Plasma theme, hover rows, links, row actions |
-| `wt-activity-watch` | daemon: force-refreshes status the moment you switch activities |
-| `wt-tests.sh` | self-check: session-id normalization, PR-body scan, `wt-cloud` response parsing |
-| `wt-agent-state` | Claude Code hook helper: records session state (busy/blocked/idle) in `$XDG_RUNTIME_DIR/wt-agents/`; wired into `~/.claude/settings.json` by install step 7 |
+| `plasmoid/org.kde.wt.board/` | the Plasma 6 widget: renders one JSON card (title, subtitle, url, badge) from a command and resolves `ok/warn/error/dim` against the Plasma theme |
+| `wt-activity-watch` | daemon: selects the herdr space and force-refreshes status the moment you switch activities |
+| `wt-tests.sh` | self-check: session ids, the PR card, what `wt open` and `wt add` launch, `wt-cloud` parsing |
+| `wt-agent-state` | unused; kept only so Claude Code hooks from an older install keep working. Remove those from `~/.claude/settings.json`, then delete it |
 | `wt-activity-watch.service` | systemd user unit for the daemon (expects the step-1 symlink in `~/.local/bin`) |
 | `completions/_wt` | zsh tab completion (subcommands, branches, removable worktrees) |
 | `kwin/wt-activity-bind/` | KWin script: bind new windows to the current activity |
@@ -206,7 +193,7 @@ list — if it is not here, `wt` does not write it.
 | One `org.kde.wt.board` widget on the activity's desktop, with its command + refresh interval | `install_board` (`wt add`, `wt dashboard`) | `~/.config/plasma-org.kde.plasma.desktop-appletsrc` | right-click the card → Remove Widget, or the one-liner below |
 | New windows pinned to the activity: a throwaway KWin script `wt-assign-<activity-id>` | `wt add` | runtime only — self-unloads after 120s | `qdbus6 org.kde.KWin /Scripting unloadScript wt-assign-<activity-id>` |
 | `wt-activity-bind` KWin script (install step 5, permanent) | you, at install | `~/.local/share/kwin/scripts/`, enabled in `~/.config/kwinrc` | System Settings → Window Management → KWin Scripts → untick |
-| `Meta+1..6` launchers (install step 8, permanent) | you, at install | `~/.local/share/applications/wt-switch-*.desktop`, `~/.config/kglobalshortcutsrc` | delete those `.desktop` files, unbind in System Settings |
+| `Meta+1..6` launchers (install step 7, permanent) | you, at install | `~/.local/share/applications/wt-switch-*.desktop`, `~/.config/kglobalshortcutsrc` | delete those `.desktop` files, unbind in System Settings |
 
 Remove every wt card from one activity:
 
@@ -269,5 +256,5 @@ edit is lost. Go through the scripting API, as above.
   expect it to break on a field rename; all of it is confined to `fetch()` and
   `normalize()`, and `wt-tests.sh` covers the parsing. It is read-only (no
   session is started, stopped or archived), never logs or stores the token, and
-  keeps the last good snapshot when a refresh fails so the widget never blanks.
+  keeps the last good snapshot when a refresh fails.
   When the token expires (`wt cloud` says `auth expired`), run `claude` once.

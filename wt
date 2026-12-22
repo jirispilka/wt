@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # wt add    [repo-dir] <branch-name> [base-branch]
-#   Creates a git worktree + a dedicated KDE Activity, then opens wezterm + IDE
-#   + Chrome in it. repo-dir defaults to the repo containing $PWD.
+#   Creates a git worktree + a dedicated KDE Activity, then opens the IDE,
+#   Chrome and a herdr space in it. repo-dir defaults to the repo containing $PWD.
 # wt remove [[repo-dir] <branch-name>]
 #   Removes the worktree, deletes the branch (if merged), closes the activity's
 #   windows and removes the KDE Activity. With no arguments, infers the worktree
@@ -16,17 +16,12 @@ wt_config="${XDG_CONFIG_HOME:-$HOME/.config}/wt/config"
 : "${WT_REPOS:=}"                  # parent dirs searched for a bare repo name
 : "${WT_IDE:=webstorm}"            # run as: $WT_IDE <worktree-path>
 : "${WT_CHROME_PROFILE:=Default}"  # Chrome --profile-directory value
-: "${WT_URLS:=}"                   # extra Chrome tabs, space-separated
-: "${WT_DASHBOARD_ACTIVITY:=Work}" # where 'wt dashboard' puts the cloud card
-: "${WT_WINDOW_CLASSES:=jetbrains-webstorm org.wezfurlong.wezterm google-chrome}"
+: "${WT_DASHBOARD_ACTIVITY:=Work}" # plain activity listed first
+: "${WT_WINDOW_CLASSES:=jetbrains-webstorm}"
 : "${WT_REPO_MARKS:=}"             # pin a repo color: "<repo>:<color>[:<emoji>]" …
-# Card sizes, "<width> <height>" in pixels, passed to addWidget unquoted. A
-# desktop applet is sized once at creation and never resizes to its content
-# (see plasmoid/…/ui/main.qml), so these numbers are the whole layout. Wider
-# buys less eliding on both cards; taller only helps the cloud card, whose
-# list grows with the session count — the branch card is a fixed 7 rows.
-: "${WT_CARD_CLOUD:=1240 760}"
-: "${WT_CARD_BRANCH:=1000 170}"
+# Card size, "<width> <height>" in pixels, passed to addWidget unquoted. A
+# desktop applet is sized once at creation and never resizes to its content.
+: "${WT_CARD_BRANCH:=900 90}"
 
 am="org.kde.ActivityManager"
 amp="/ActivityManager/Activities"
@@ -39,14 +34,14 @@ usage() {
   echo "usage: wt add [repo] <branch> | -b <new-branch> [base] | <session-id>" >&2
   echo "       wt remove [-f] [[repo] <branch-name> | <number>]" >&2
   echo "       wt list [-f] | wt switch [number] | wt restore <number>" >&2
-  echo "       wt cloud | wt dashboard [activity]" >&2
+  echo "       wt open herdr|t3 | wt cloud | wt dashboard" >&2
   echo "run 'wt --help' for details" >&2
   exit 1
 }
 
 help() {
   cat <<'EOF'
-wt — one git worktree = one KDE Activity (wezterm + IDE + Chrome)
+wt — one git worktree = one KDE Activity (IDE + Chrome + herdr space)
 
 USAGE
   wt add [repo] <branch> [--session <url|id>]     worktree + activity, switch to it
@@ -56,16 +51,18 @@ USAGE
   wt list [-f]                                    numbered entries + cloud sessions
   wt switch [number]                              fzf picker, or jump to entry n
   wt restore <number>                             reopen entry n's windows in its activity
+  wt open herdr|t3                                current activity's worktree in that app
   wt cloud [--all]                                claude.ai/code sessions, urgent first
-  wt dashboard [activity]                         (re)install every board card
+  wt dashboard                                    (re)install every PR card
 
   repo defaults to the repo containing $PWD; else a path holding .git, or a bare
   repo name found under $WT_REPOS. The worktree is ~/.worktrees/<repo>/<branch>,
   the activity "<repo>: <branch>". add is idempotent: re-running reuses both.
 
 ADD
-  Opens wezterm, $WT_IDE and Chrome pinned to the new activity. Chrome gets the
-  branch's PR, else the branch on GitHub, else the repo — plus the tied session.
+  Opens $WT_IDE and two Chrome app windows pinned to the new activity: the
+  branch's PR (else the branch on GitHub, else the repo) and claude.ai (the tied
+  session, else claude.ai/code). Then does 'wt open herdr'.
 
   Branch resolution is git-like, a branch is only born with -b:
     exists locally    -> checked out
@@ -81,25 +78,32 @@ ADD
   when the PR body links it: wt-status finds that by itself.
 
 REMOVE
-  Windows close gracefully (unsaved-changes dialogs survive); the branch is
-  deleted only if merged. No arguments: run it inside the worktree. A branch
-  name is resolved across ~/.worktrees, a number is a wt-list entry.
+  Windows close gracefully (unsaved-changes dialogs survive). A normal Chrome
+  window stays open, it may be your main one, and so does the herdr space, since
+  closing it would end its agents. The branch is deleted only if merged. No
+  arguments: run it inside the worktree. A branch name is resolved across
+  ~/.worktrees, a number is a wt-list entry.
   -f: remove a dirty worktree and delete an unmerged branch (squash-merged PRs
   always look unmerged to git). Both throw work away.
   list -f: skip the caches — fresh PR/CI from GitHub and a fresh cloud snapshot.
 
 LIST / SWITCH
   Numbered: $WT_DASHBOARD_ACTIVITY first, other plain activities, then every
-  worktree with agent (claude/codex), PR, CI and review status, Personal last;
+  worktree with PR, CI and review status, Personal last;
   ● is current. The numbers feed 'wt switch <n>', 'wt restore <n>' and
   'wt remove <n>' (Meta+1..4 are bound to entries 1-4). The trailing 'cloud elsewhere' block is
-  the sessions with no worktree here — the rest show up as a row's cloud chip.
+  the sessions with no worktree here.
 
 RESTORE
-  After a reboot: reopens wezterm, $WT_IDE and Chrome for one worktree, pinned to
-  its activity — 'wt add' on the existing worktree. Turn off the IDE's "reopen
+  After a reboot: reopens $WT_IDE and Chrome for one worktree, pinned to its
+  activity — 'wt add' on the existing worktree. Turn off the IDE's "reopen
   projects on startup" and Plasma's session restore, or the restored windows land
   in whatever activity is current and the IDE just focuses its stray window.
+
+OPEN
+  herdr: select the space named "<repo>: <branch>", or create it in the worktree.
+  t3: open the worktree as a T3 Code project. Both apps must be running. Switching
+  activity selects the herdr space by itself (wt-activity-watch).
 
 CLOUD
   Recent sessions, 'needs you' (a live prompt) first, then failed, working,
@@ -108,14 +112,14 @@ CLOUD
   Idle >7d is hidden, --all shows everything. Read-only.
 
 DASHBOARD
-  Cloud card on one plain activity, branch card on every worktree activity.
-  Cards are recreated, so position survives but a manual resize does not (a
-  desktop applet cannot be resized through the scripting API). An activity needs
-  to have been visited once, or Plasma has not created its desktop yet.
+  PR card on every worktree activity; removes the old cloud-session card. Cards
+  are recreated, so position survives but a manual resize does not (a desktop
+  applet cannot be resized through the scripting API). An activity needs to have
+  been visited once, or Plasma has not created its desktop yet.
 
 CONFIG  ~/.config/wt/config, plain shell, all optional — see config.example
-  WT_REPOS WT_IDE WT_CHROME_PROFILE WT_URLS WT_DASHBOARD_ACTIVITY
-  WT_WINDOW_CLASSES WT_CARD_CLOUD WT_CARD_BRANCH WT_REPO_MARKS
+  WT_REPOS WT_IDE WT_CHROME_PROFILE WT_DASHBOARD_ACTIVITY
+  WT_WINDOW_CLASSES WT_CARD_BRANCH WT_REPO_MARKS
 
 EXAMPLES
   wt add fix/timeout                       # existing branch, local or on origin
@@ -171,11 +175,32 @@ find_activity() {
   done
 }
 
+open_herdr() { # <space-name> <worktree-path> — select the space, or create it
+  local spaces id
+  spaces=$(herdr-app ls 2>/dev/null) || {
+    echo "wt: herdr is not running, no space opened" >&2
+    return 1
+  }
+  id=$(jq -r --arg n "$1" 'first(.spaces[] | select(.name == $n) | .id) // empty' <<<"$spaces")
+  if [ -n "$id" ]; then
+    herdr-app do space.select --id "$id" >/dev/null
+  else
+    herdr-app do space.new --name "$1" --folder "$2" >/dev/null
+  fi
+}
+
+open_t3() { # <worktree-path>
+  # T3 Code installs its CLI here without putting it on PATH
+  local t3
+  t3=$(command -v t3) || t3="$HOME/.t3/bin/t3"
+  "$t3" app "$1"
+}
+
 [ $# -ge 1 ] || usage
 cmd="$1"
 shift
 case "$cmd" in
-add | remove | list | switch | restore | cloud | dashboard) ;;
+add | remove | list | switch | restore | open | cloud | dashboard) ;;
 -h | --help | help) help ;;
 *) usage ;;
 esac
@@ -245,11 +270,10 @@ list_worktrees() {
 
 wt_name() { # <worktree-path> -> "<repo>: <branch>" (the activity name)
   # The PATH is the join key, never the live checkout. `git checkout` inside a
-  # worktree used to rename the activity out from under wt switch, wt-cloud's
-  # branch->worktree mapping and wt-activity-watch's -d test, splitting one
+  # worktree used to rename the activity out from under wt switch
+  # and wt-activity-watch's -d test, splitting one
   # worktree into two entries — one of which pointed at no activity at all.
-  # Detached HEAD used to produce "<repo>: " for the same reason. This is the
-  # encoding wt-cloud's worktrees() already reads, so now they agree.
+  # Detached HEAD used to produce "<repo>: " for the same reason.
   # Kept a self-contained block: wt-tests.sh sed-extracts /^wt_name()/,/^}/.
   local rel="${1#"$HOME/.worktrees/"}"
   printf '%s: %s\n' "${rel%%/*}" "${rel#*/}"
@@ -386,8 +410,7 @@ list)
   done | { [ -t 1 ] && cat || sed -E $'s/\x1b\\[[0-9;]*m//g'; }
   [ "${#entry_names[@]}" -gt 0 ] || echo "no activities or worktrees found"
   # claude.ai/code sessions with no worktree here — work you'd otherwise only
-  # see by opening the browser. Branches that do have a worktree are already
-  # covered by their row's cloud chip, so hand them over to be skipped.
+  # see by opening the browser. Branches that do have a worktree are skipped.
   if [ -x "$script_dir/wt-cloud" ]; then
     mine=()
     for i in "${!entry_names[@]}"; do
@@ -403,23 +426,37 @@ list)
 cloud)
   exec "$script_dir/wt-cloud" list "$@"
   ;;
-dashboard)
-  # Install/repair every wt card: the cloud session list on one plain activity
-  # (default Work) plus a branch card on each worktree activity. Separate from
-  # 'wt add' so widgets can be fixed without reopening the whole workspace.
-  act_name="${1:-$WT_DASHBOARD_ACTIVITY}"
-  activity_id="$(find_activity "$act_name")"
-  [ -n "$activity_id" ] || {
-    echo "wt: no activity named '$act_name'" >&2
-    exit 1
-  }
-  n=$(install_board "$activity_id" "$script_dir/wt-cloud json" wt-cloud $WT_CARD_CLOUD 10000) ||
-    exit 1
-  if [ "${n:-0}" = 0 ]; then
-    echo "wt: activity '$act_name' has no desktop yet — switch to it once, then re-run" >&2
+open)
+  # The activity, not $PWD: herdr and T3 windows show in every activity, so a
+  # terminal's directory says nothing about the branch you are looking at.
+  name=$(qdbus6 "$am" "$amp" "$ami.ActivityName" \
+    "$(qdbus6 "$am" "$amp" "$ami.CurrentActivity")")
+  path="$HOME/.worktrees/${name%%: *}/${name#*: }"
+  if [ "${name%%: *}" = "$name" ] || [ ! -d "$path" ]; then
+    echo "wt: activity '$name' has no worktree — wt switch to one first" >&2
     exit 1
   fi
-  echo "cloud sessions on '$act_name'"
+  case "${1:-}" in
+  herdr) open_herdr "$name" "$path" ;;
+  t3) open_t3 "$path" ;;
+  *) usage ;;
+  esac
+  exit
+  ;;
+dashboard)
+  # Install/repair the PR card on each worktree activity. Separate from 'wt add'
+  # so widgets can be fixed without reopening the whole workspace.
+  # wt used to put a cloud-session card on this activity; its producer is gone.
+  id="$(find_activity "$WT_DASHBOARD_ACTIVITY")"
+  [ -z "$id" ] || qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+        var ds = desktopsForActivity(\"$id\");
+        for (var i = 0; i < ds.length; i++) {
+            var ws = ds[i].widgets(\"org.kde.wt.board\");
+            for (var j = 0; j < ws.length; j++) {
+                ws[j].currentConfigGroup = [\"General\"];
+                if (ws[j].readConfig(\"command\").indexOf(\"wt-cloud\") !== -1) ws[j].remove();
+            }
+        }"
   build_entries
   for i in "${!entry_names[@]}"; do
     [ -n "${entry_paths[i]}" ] || continue
@@ -747,15 +784,29 @@ add)
   # (xdg-activation ties them to the launching terminal instead), so force it via
   # a throwaway KWin script. Only windows created AFTER this loads are assigned —
   # never existing ones. Unloads after 120s (WebStorm cold start + trust dialog);
-  # unrelated wezterm/WebStorm windows opened during those 120s get pulled in too.
+  # an unrelated WebStorm window opened during those 120s gets pulled in too.
   kwin_script="$(mktemp --suffix=.js)"
   kwin_plugin="wt-assign-$activity_id"
   classes_js="$(printf '"%s",' $WT_WINDOW_CLASSES)"
   cat >"$kwin_script" <<EOF
 var classes = [${classes_js%,}];
 workspace.windowAdded.connect(function (w) {
-    if (classes.indexOf(w.resourceClass) !== -1) {
-        w.activities = ["$activity_id"];
+    // Chrome names an --app window after its page: chrome-<host>__<path>-<profile>.
+    // Never match plain google-chrome, that is the main window.
+    if (classes.indexOf(w.resourceClass) !== -1
+        || /^chrome-(github\\.com|claude\\.ai)__/.test(w.resourceClass)) {
+        var pin = function () { w.activities = ["$activity_id"]; };
+        pin();
+        // Keep at it for 3s: the "Remember Window Positions" KWin script moves a
+        // new window to the activity its class was last seen on, at once and again
+        // after 1s — and every claude.ai/code window has the same class.
+        var left = 12, again = new QTimer();
+        again.interval = 250;
+        again.timeout.connect(function () {
+            pin();
+            if (--left === 0) again.stop();
+        });
+        again.start();
     }
 });
 EOF
@@ -772,9 +823,8 @@ EOF
 
   # setsid + /dev/null: fully detach GUI apps so their runtime warnings
   # (e.g. libwayland "proxies still attached") don't spill into the terminal
-  setsid wezterm start --always-new-process --cwd "$worktree_path" >/dev/null 2>&1 &
   setsid $WT_IDE "$worktree_path" >/dev/null 2>&1 & # unquoted: WT_IDE may carry flags
-  # Chrome tab: open PR for the branch if one exists, branch tree if pushed, repo root otherwise.
+  # GitHub page: open PR for the branch if one exists, branch tree if pushed, repo root otherwise.
   gh_url=""
   if command -v gh >/dev/null 2>&1; then
     gh_url=$(cd "$worktree_path" && gh pr view --json url -q .url 2>/dev/null) || true
@@ -785,10 +835,14 @@ EOF
       fi
     fi
   fi
-  # dedicated Chrome profile — isolates session/history from personal profiles
-  setsid google-chrome --new-window --profile-directory="$WT_CHROME_PROFILE" \
-    ${gh_url:+"$gh_url"} "${session:-https://claude.ai/code}" \
-    $WT_URLS >/dev/null 2>&1 &
+  # --app windows, one page each: Chrome restores only the normal windows that
+  # were open last, so a normal wt window outliving the main one would cost the
+  # main window all its tabs. App windows do not count for that.
+  for url in "$gh_url" "${session:-https://claude.ai/code}"; do
+    [ -n "$url" ] || continue
+    setsid google-chrome --profile-directory="$WT_CHROME_PROFILE" --app="$url" >/dev/null 2>&1 &
+  done
+  open_herdr "$activity_name" "$worktree_path" || true # the worktree is ready without it
   ;;
 
 remove)
@@ -833,7 +887,9 @@ remove)
   kwin_plugin="wt-close-$activity_id"
   cat >"$kwin_script" <<EOF
 workspace.windowList().forEach(function (w) {
-    if (w.activities.indexOf("$activity_id") !== -1) {
+    // a normal Chrome window is never wt's own: it can be the main one, with
+    // every tab in it, opened while this activity was current
+    if (w.activities.indexOf("$activity_id") !== -1 && w.resourceClass !== "google-chrome") {
         w.closeWindow();
     }
 });

@@ -11,11 +11,10 @@ feature list and the install steps.
 ## Commands
 
 ```bash
-./wt-tests.sh                              # the whole test suite (session-id norm, PR-body scan, wt-cloud parsing)
+./wt-tests.sh                              # the whole test suite (session ids, PR card, wt open/add, wt-cloud parsing)
 ./wt-status ~/.worktrees/<repo>/<branch> | jq   # the widget's JSON card, as the plasmoid sees it
 ./wt-status <path> plain                   # what `wt list` renders (ANSI)
 ./wt-status <path> force                   # bypass the cache
-./wt-cloud json | jq                       # the cloud card
 ./wt-cloud raw [match]                     # raw private-API records — first stop when the shape drifts
 ./wt-cloud refresh                         # force a snapshot refresh
 bash -n wt && bash -n wt-status            # syntax check (no linter configured)
@@ -26,7 +25,7 @@ to `wt`/`wt-status`/`wt-cloud` take effect immediately. **QML is the exception**
 plasmashell caches it, so after editing the plasmoid run
 `systemctl --user restart plasma-plasmashell`, then `wt dashboard` to re-place the cards.
 
-There is no single-test selector — `wt-tests.sh` is ~20 assertions and runs in a second.
+There is no single-test selector — `wt-tests.sh` is ~40 assertions and runs in a second.
 It does two fragile things worth knowing before you refactor:
 
 - it `sed`-extracts `norm_session()` out of `wt` and `eval`s it, so that function must stay
@@ -37,51 +36,41 @@ It does two fragile things worth knowing before you refactor:
 
 ## Architecture
 
-**Four producers, one renderer.** `wt-status <worktree>` and `wt-cloud json` each print one
-JSON *card* on stdout; the `org.kde.wt.board` plasmoid renders it and knows nothing else.
-The contract is documented at the top of `plasmoid/.../ui/main.qml` — `{title, subtitle,
-badge, layout, rows}` with `layout: "fields"` (label/value rows, `wt-status`) or `"list"`
-(one hoverable session per row, `wt-cloud`). Producers emit semantic **levels**
-(`ok/warn/error/info/dim/normal`), never colors; `levelColor()` resolves them against the
-Plasma theme. All quoting is done by `jq`/`json.dump`, never by hand.
+**One producer, one renderer.** `wt-status <worktree>` prints one JSON *card*; the
+`org.kde.wt.board` plasmoid renders it and knows nothing else. The contract is at the top of
+`plasmoid/.../ui/main.qml`: `{title, subtitle, url, badge}`. Producers emit semantic
+**levels** (`ok/warn/error/dim/normal`), never colors; `levelColor()` resolves them against
+the Plasma theme. All quoting is done by `jq`, never by hand.
 
 **Verdict then facts.** Every surface (widget badge, `wt list` line, activity description +
 icon) leads with one verdict — "what is the next action for this branch" — then facts. The
-verdict is computed once, in `wt-status`'s big jq program, from the `gh pr view` JSON, and a
-live coding agent can *override* it: `agent_rank` 3 (blocked) or 2 (working) replaces the
-verdict in `compose()`, because the agent is the branch's current actor. The one exception is
-a cloud session on a merged or closed PR: its join to the branch is only "it once pushed this
-branch", so a batch session busy on its next branch would mark every finished branch as
-working — `compose()` demotes it to a fact there.
+verdict is computed once, in `wt-status`'s big jq program, from the `gh pr view` JSON. Agents
+are deliberately not tracked: herdr and T3 Code do that.
 
 **The emoji vocabulary is internal.** `wt-status` builds status strings with emoji
-(`🤖 ✋ 💤 ❔ ❌ ⏳ ✅ 🟣`), then translates: `stylize()` (sed) → ANSI glyphs for terminals,
-and the `glyph`/`lvl` jq functions in `compose()` → widget glyph + level. Adding a status
-means touching all three: the producer string, `stylize()`, and `compose()`'s jq.
+(`❌ ⏳ ✅ 🟣`), then translates: `stylize()` (sed) → ANSI glyphs for terminals, and the jq in
+`finish()` → badge text + level. Adding a status means touching all three.
 
 **Join keys.** The activity name `"<repo>: <branch>"` is what links a worktree to its
 Activity everywhere (`find_activity`, `wt_name`, `wt-activity-watch`), and
-`~/.worktrees/<repo>/<branch>` encodes both — which is why `wt-cloud` can map branches to
-worktrees with no git calls. The claude.ai session tied to a worktree lives in
+`~/.worktrees/<repo>/<branch>` encodes both. The claude.ai session tied to a worktree lives in
 `$(git rev-parse --absolute-git-dir)/wt-session`: outside the working tree, so it never
-shows as a change and dies with the worktree. `wt-status` refreshes it from the live session
-list, else from the PR body.
+shows as a change and dies with the worktree. `wt add` looks it up in the live session
+list; `wt-status` refreshes it from the PR body.
 
-**Agent detection**, one branch per agent in `wt-status`, all via `count_in_worktree` (pgrep
-+ `/proc/<pid>/cwd` under the worktree, parent-dedup): claude reads hook-written state files
-in `$XDG_RUNTIME_DIR/wt-agents/` (`wt-agent-state`, TSV `agent state cwd ts`); codex uses
-`~/.codex/sessions/rollout-*.jsonl` write age plus a wezterm pane titled "Action Required"
-for blocked; cursor uses `~/.cursor/chats/<md5-of-path>/` write age. Cloud sessions have no
-process — `wt-cloud lookup` matches the branch against what each session pushed.
+**herdr and T3 Code** are one shared window each, on all activities. `open_herdr` in `wt`
+finds a space by the activity name or creates it; `wt-activity-watch` only selects, never
+creates. Chrome pages open as `--app` windows because normal windows would displace the main
+window in Chrome's session restore; their window class is `chrome-<host>__<path>-<profile>`,
+which is how the pin script tells them from the main window.
 
-**Caching.** `wt-status` writes `$XDG_CACHE_HOME/wt-status/<cksum>.v3.json` plus `.desc`
+**Caching.** `wt-status` writes `$XDG_CACHE_HOME/wt-status/<cksum>.v4.json` plus `.desc`
 and `.icon` siblings. The widget ticks every ~5s but almost always hits the cache: GitHub is
 touched at most every 55s for the current activity, 10 min for inactive ones, immediately
 with `force` (what `wt-activity-watch` fires on activity switch). **Bump the `.vN` in
-`cache_file` whenever the row shape changes** — an old cache rendered in a new skeleton is
-the failure mode it exists to prevent. Agent state and dirty/unpushed counts are always
-live, never cached. `wt-cloud` keeps a 30s snapshot in `cloud.json`, written atomically
-under a lock, and keeps the last good one on failure so the widget never blanks.
+`cache_file` whenever the card shape changes** — an old cache rendered in a new skeleton is
+the failure mode it exists to prevent. `wt-cloud` keeps a 30s snapshot in `cloud.json`, written
+atomically under a lock, and keeps the last good one on failure for `wt cloud`.
 
 **Failure posture.** `wt` runs `set -euo pipefail`; `wt-status` deliberately does **not**
 use `-e` and exits 0 on missing worktrees, no PR, or offline `gh` — a hard failure would

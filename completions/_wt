@@ -2,13 +2,14 @@
 
 _wt() {
     local -a subcmds=(
-        'add:create worktree + KDE activity (wezterm, WebStorm, Chrome)'
+        'add:create worktree + KDE activity (WebStorm, Chrome, herdr space)'
         'remove:close windows, remove worktree + activity'
-        'list:all worktrees with agent/PR/CI status'
+        'list:all worktrees with PR/CI status'
         'switch:fzf picker, Enter switches activity'
         'restore:reopen a worktree'"'"'s windows in its activity'
+        'open:open this activity'"'"'s worktree in herdr or T3 Code'
         'cloud:claude.ai/code sessions, needs-you first'
-        'dashboard:install the cloud-session widget on an activity'
+        'dashboard:reinstall the PR card on every worktree activity'
     )
     if (( CURRENT == 2 )); then
         _describe 'wt command' subcmds
@@ -57,15 +58,8 @@ _wt() {
         list)
             compadd -X 'flag' -- -f
             ;;
-        dashboard)
-            local -a acts
-            local id
-            for id in ${(f)"$(qdbus6 org.kde.ActivityManager /ActivityManager/Activities \
-                    org.kde.ActivityManager.Activities.ListActivities 2>/dev/null)"}; do
-                acts+=("$(qdbus6 org.kde.ActivityManager /ActivityManager/Activities \
-                    org.kde.ActivityManager.Activities.ActivityName $id 2>/dev/null)")
-            done
-            compadd -X 'activity' -a acts
+        open)
+            compadd -X 'app' -- herdr t3
             ;;
         add)
             if [[ ${words[CURRENT]} == -* ]]; then

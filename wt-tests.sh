@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# The two bits of wt's session plumbing that can break silently: session-id
-# normalization and pulling the session link out of a PR body.
+# Session-id parsing, the PR card, and what wt opens where.
 set -uo pipefail
 cd "$(dirname "$0")"
 
@@ -45,34 +44,80 @@ Session: $u")"
 t "no link"        ""   "$(body "just a normal PR body")"
 t "last wins"      "$u" "$(body "https://claude.ai/code/session_old $u")"
 
-# wt-status's verdict override, hermetic: a throwaway worktree under a fake
-# HOME, a stub gh on PATH, a cloud snapshot planted where wt-cloud reads it.
-# The cloud join is "a session once pushed this branch", so a batch session
-# busy on its next branch must not turn every merged branch it left behind
-# into "cloud working": merged is final, the session is then a fact.
+# wt-status and wt end to end, hermetic: a linked worktree under a fake HOME and
+# stubs on PATH for everything that reaches GitHub, Plasma or an app. Stubs log
+# their arguments to $tmp/log.
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 wtp="$tmp/.worktrees/repo/feat-x"
-mkdir -p "$wtp" "$tmp/bin" "$tmp/cache/wt-status" "$tmp/run"
-git -C "$wtp" init -q -b feat-x
-git -C "$wtp" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+mkdir -p "$tmp/repo" "$tmp/bin" "$tmp/cache/wt-status" "$tmp/run"
+git -C "$tmp/repo" init -q -b main
+git -C "$tmp/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+git -C "$tmp/repo" worktree add -q -b feat-x "$wtp"
 cat >"$tmp/bin/gh" <<'SH'
 #!/bin/sh
-# only `gh pr view --json …` is reached: the stub always has a PR
+[ "$1" = repo ] && { echo https://github.com/o/r; exit; }
+[ "$FAKE_PR_STATE" = NONE ] && exit 1
+case "$*" in *"-q .url"*) echo https://github.com/o/r/pull/7; exit ;; esac
 printf '{"number":7,"title":"T","url":"https://github.com/o/r/pull/7","state":"%s","isDraft":false,"author":{"login":"me"},"reviewDecision":"","latestReviews":[],"reviewRequests":[],"statusCheckRollup":[],"closingIssuesReferences":[],"additions":1,"deletions":0,"mergeStateStatus":"CLEAN","body":""}\n' "$FAKE_PR_STATE"
 SH
-chmod +x "$tmp/bin/gh"
+cat >"$tmp/bin/qdbus6" <<'SH'
+#!/bin/sh
+case "$*" in
+*CurrentActivity) echo id1 ;;
+*ListActivities) echo id1 ;;
+*ActivityName*) echo "$FAKE_ACTIVITY" ;;
+esac
+SH
+cat >"$tmp/bin/herdr-app" <<'SH'
+#!/bin/sh
+[ -n "$FAKE_SPACES" ] || exit 1
+[ "$1" = ls ] && { echo "$FAKE_SPACES"; exit; }
+echo "herdr $*" >>"$LOG"
+SH
+for app in t3 google-chrome webstorm wezterm; do
+    printf '#!/bin/sh\necho "%s $*" >>"$LOG"\n' "$app" >"$tmp/bin/$app"
+done
+printf '#!/bin/sh\n' >"$tmp/bin/sleep"   # wt add keeps a 120s sleeper around
+chmod +x "$tmp"/bin/*
+# a cloud session working on this branch: agents must not touch the PR verdict
 jq -n --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)" '{at: (now | floor), sessions: [
     {id: "cse_01AbC", url: "https://claude.ai/code/session_01AbC", title: "T",
      state: "working", detail: "", needs_action: null, category: "", unread: false,
      repos: [], heads: [["", "feat-x"]], updated_at: $ts}]}' >"$tmp/cache/wt-status/cloud.json"
-status() { # <pr state> -> "verdict|facts", ANSI stripped, ages normalized
-    FAKE_PR_STATE=$1 HOME=$tmp XDG_CACHE_HOME=$tmp/cache XDG_RUNTIME_DIR=$tmp/run \
-        PATH="$tmp/bin:$PATH" WT_FORCE=1 ./wt-status "$wtp" plain |
-        sed -E $'s/\x1b\\[[0-9;]*m//g; s/ [0-9]+s$/ Ns/' | sed -n '2,3p' | paste -sd'|'
+box() { # <cmd…> — run with the fake HOME and the stubs
+    env HOME="$tmp" XDG_CACHE_HOME="$tmp/cache" XDG_CONFIG_HOME="$tmp/config" \
+        XDG_RUNTIME_DIR="$tmp/run" LOG="$tmp/log" PATH="$tmp/bin:$PATH" \
+        FAKE_PR_STATE="${pr:-OPEN}" FAKE_ACTIVITY="${act-repo: feat-x}" \
+        FAKE_SPACES="${spaces-}" "$@"
 }
-t "cloud overrides open"   "● cloud working Ns|PR #7 me"                        "$(status OPEN)"
-t "merged beats cloud"     "merged — wt remove?|PR #7 me · ● cloud working Ns"  "$(status MERGED)"
-t "closed beats cloud"     "closed|PR #7 me · ● cloud working Ns"               "$(status CLOSED)"
+card() { pr=$1 box ./wt-status "$wtp" force | jq -c '[.title, .subtitle, .url, .badge.text, .badge.level]'; }
+t "card open"   '["T","#7 · repo","https://github.com/o/r/pull/7","open","dim"]' "$(card OPEN)"
+t "card merged" '["T","#7 · repo","https://github.com/o/r/pull/7","merged — wt remove?","ok"]' "$(card MERGED)"
+t "card no pr"  '["feat-x","repo","https://github.com/o/r/compare/feat-x?expand=1","no PR yet","dim"]' "$(card NONE)"
+t "list row is PR only" "T|open|PR #7 me" "$(WT_FORCE=1 box ./wt-status "$wtp" plain |
+    sed -E $'s/\x1b\\[[0-9;]*m//g' | paste -sd'|')"
+
+opened() { : >"$tmp/log"; box ./wt open "$1" >/dev/null 2>&1; echo "$? $(cat "$tmp/log")"; }
+t "open herdr creates" "0 herdr do space.new --name repo: feat-x --folder $wtp" \
+    "$(spaces='{"spaces":[{"id":"s1","name":"repo"}]}' opened herdr)"
+t "open herdr selects" "0 herdr do space.select --id s2" \
+    "$(spaces='{"spaces":[{"id":"s1","name":"repo"},{"id":"s2","name":"repo: feat-x"}]}' opened herdr)"
+t "open herdr down"    "1 " "$(opened herdr)"
+t "open t3"            "0 t3 app $wtp" "$(opened t3)"
+t "open elsewhere"     "1 " "$(act=Work opened t3)"
+
+# one page per --app window: a normal window would take the main window's place
+# in Chrome's session restore. herdr is down here, and add must still finish.
+: >"$tmp/log"
+box ./wt add "$tmp/repo" feat-x >/dev/null 2>&1; rc=$?
+for _ in 1 2 3 4 5 6 7 8 9 10; do   # the apps are launched in the background
+    [ "$(wc -l <"$tmp/log")" -ge 3 ] && break; sleep 0.2
+done
+t "add opens" "0
+google-chrome --profile-directory=Default --app=https://claude.ai/code/session_01AbC
+google-chrome --profile-directory=Default --app=https://github.com/o/r/pull/7
+webstorm $wtp" "$rc
+$(sort "$tmp/log")"
 
 # wt-cloud's normalize(): the private-API shape, from a real (redacted) response
 python3 - <<'PY' || fail=1
@@ -119,18 +164,6 @@ t("archived",   "archived",  m.normalize(sess(status="archived", worker="running
 t("api id form", "https://claude.ai/code/session_01AbC",
   m.normalize({"id": "cse_01AbC"})["url"])
 t("missing config", [], m.normalize({"id": "cse_x"})["heads"])
-# pick_head: one branch is listed under every repo of the session's environment,
-# so the row must pick the pair we can act on, not heads[0]
-multi = [["apify/apify-mcp-server", "claude/foo"],
-         ["apify/apify-mcp-server-internal", "claude/foo"],
-         ["apify/shepherd", "claude/foo"]]
-t("pick_head clone", ("claude/foo", "apify-mcp-server-internal"),
-  m.pick_head(multi, {}, {"apify-mcp-server-internal": "/p"}))
-t("pick_head worktree", ("claude/foo", "apify-mcp-server-internal"),
-  m.pick_head(multi, {"claude/foo": "apify-mcp-server-internal"}, {}))
-t("pick_head neither", ("claude/foo", "apify-mcp-server"), m.pick_head(multi, {}, {}))
-t("pick_head empty", ("", ""), m.pick_head([], {}, {}))
-
 t("ssh remote",  "apify/apify-mcp-server", m.slug("git@github.com:apify/apify-mcp-server.git"))
 t("https remote", "apify/apify-mcp-server", m.slug("https://github.com/apify/apify-mcp-server"))
 t("junk remote",  "", m.slug("nonsense"))

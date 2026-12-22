@@ -13,9 +13,5 @@
       <label>Milliseconds between runs</label>
       <default>5000</default>
     </entry>
-    <entry name="maxRows" type="int">
-      <label>Rows before the list scrolls (0 = no limit)</label>
-      <default>0</default>
-    </entry>
   </group>
 </kcfg>

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Instantly refresh the wt status widget when switching KDE activities.
-# Listens for CurrentActivityChanged; rewriting the widget's tooltipCommand
-# makes the Command Output plasmoid re-run its command immediately.
+# On every KDE activity switch: select the branch's herdr space, if it has one,
+# and refresh its PR status.
 set -u
+PATH="$HOME/.local/bin:$PATH"   # herdr-app; the systemd user PATH lacks it
 
 script_dir="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 
@@ -11,12 +11,15 @@ amp="/ActivityManager/Activities"
 ami="org.kde.ActivityManager.Activities"
 
 poke() { # <activity-id>
-    local id="$1" name repo branch
+    local id="$1" name repo branch space
     name=$(qdbus6 "$am" "$amp" "$ami.ActivityName" "$id" 2>/dev/null) || return 0
     repo="${name%%: *}"
     branch="${name#*: }"
     [ "$repo" != "$name" ] || return 0                       # not a "<repo>: <branch>" activity
     [ -d "$HOME/.worktrees/$repo/$branch" ] || return 0
+    space=$(herdr-app ls 2>/dev/null |
+        jq -r --arg n "$name" 'first(.spaces[] | select(.name == $n) | .id) // empty' 2>/dev/null)
+    [ -n "$space" ] && herdr-app do space.select --id "$space" >/dev/null 2>&1
     # refresh cache + activity description now; the widget re-reads it within ~5s
     "$script_dir/wt-status" "$HOME/.worktrees/$repo/$branch" force >/dev/null 2>&1
 }

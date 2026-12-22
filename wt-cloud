@@ -5,7 +5,6 @@
                                     (branch args: skip those, they are local)
   wt-cloud lookup <branch> [repo]   one TSV line (state, age, url) for a branch
   wt-cloud branch <session> [repo]  the branch a session works on (the reverse)
-  wt-cloud json                     one card for the wt board plasmoid
   wt-cloud raw [match]              raw api records, for when the shape drifts
   wt-cloud refresh                  refresh the snapshot now
 
@@ -19,17 +18,13 @@ archived. Private API — all endpoint/field knowledge lives in fetch()/normaliz
 so a response change breaks one place.
 """
 import calendar
-import glob
 import json
 import os
-import shlex
 import shutil
 import sys
 import time
 import urllib.error
 import urllib.request
-
-WT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wt")
 
 TTL = 30  # seconds a snapshot stays fresh
 MAX_AGE = 7 * 86400  # older than this is archaeology, not a to-do; --all shows it
@@ -213,128 +208,6 @@ def cmd_lookup(argv):
 WT_ROOT = os.path.expanduser("~/.worktrees")
 
 
-def worktree_dirs():
-    """Every worktree dir under ~/.worktrees, found by pruned walk: stop at the
-    first .git (a worktree root) instead of globbing `**` through node_modules —
-    that recursive glob spun at 100% CPU for an hour."""
-    for dirpath, dirnames, filenames in os.walk(WT_ROOT):
-        if dirpath != WT_ROOT and (".git" in dirnames or ".git" in filenames):
-            dirnames[:] = []
-            yield dirpath
-    return
-
-
-def worktrees():
-    """{branch: repo-dir-name} for every wt worktree. ~/.worktrees/<repo>/<branch>
-    encodes both, so no git calls — a branch with slashes is just a deeper path."""
-    out = {}
-    for d in worktree_dirs():
-        rel = os.path.relpath(d, WT_ROOT).split(os.sep)
-        if len(rel) > 1:
-            out["/".join(rel[1:])] = rel[0]
-    return out
-
-
-def repo_roots():
-    """The parent dirs `wt add <bare-repo-name> <branch>` searches (WT_REPOS).
-    Read out of wt's config, since wt does not export it. The file is shell, but
-    a list of parent dirs is a quoted literal at worst — shlex drops the quotes
-    and a trailing comment, then it word-splits like `for d in $WT_REPOS` does."""
-    v = os.environ.get("WT_REPOS")
-    if v is None:
-        try:
-            with open(os.path.expanduser("~/.config/wt/config")) as f:
-                for line in f:
-                    if line.startswith("WT_REPOS="):
-                        v = line.split("=", 1)[1]
-        except OSError:
-            pass
-    words = " ".join(shlex.split(v, comments=True)) if v else ""
-    return [os.path.expanduser(os.path.expandvars(p)) for p in words.split()]
-
-
-def clones():
-    """{repo-dir-name: path} for every clone wt can reach: the ones under
-    WT_REPOS, plus the ones an existing worktree points at (which may live
-    outside it). A repo cloned nowhere stays unknown — the widget then just
-    leaves out that row's action, since there is nothing to check out from."""
-    out = {}
-    for root in repo_roots():
-        for g in glob.glob(os.path.join(root, "*", ".git")):
-            out[os.path.basename(os.path.dirname(g))] = os.path.dirname(g)
-    for d in worktree_dirs():
-        g = os.path.join(d, ".git")
-        try:
-            with open(g) as f:
-                p = f.read().strip().split(":", 1)[-1].strip()
-        except OSError:
-            continue
-        i = p.find("/.git/worktrees/")
-        if i > 0:
-            out[os.path.basename(p[:i])] = p[:i]
-    return out
-
-
-LEVEL = {"needs-you": "error", "failed": "error", "working": "ok",
-         "your-turn": "warn", "done": "dim"}
-
-
-def pick_head(heads, wt, repos):
-    """(branch, repo-dir-name) for the row: heads repeats one branch under every
-    repo of the session's environment, so the first pair is arbitrary. Prefer a
-    pair we can act on — a branch we already have a worktree for, else a repo we
-    have a clone of. Taking the first pair dropped the action for every session
-    whose first repo happened to be one we had never checked out."""
-    pairs = [(b, r.split("/")[-1]) for r, b in heads]
-    # branch AND repo together: every pair carries the same branch, so matching
-    # on the branch alone would always settle for pairs[0]'s arbitrary repo
-    return next((p for p in pairs if wt.get(p[0]) == p[1]),
-                next((p for p in pairs if p[1] in repos),
-                     pairs[0] if pairs else ("", "")))
-
-
-def cmd_json(_argv):
-    """One card for the wt board plasmoid: a row per session, with an action."""
-    snap, err = refresh()
-    wt = worktrees()
-    repos = clones()
-    rows, counts = [], {}
-    for s in (snap or {}).get("sessions", []):
-        if s["state"] == "archived" or age(s["updated_at"]) >= MAX_AGE:
-            continue
-        counts[s["state"]] = counts.get(s["state"], 0) + 1
-        head, repo = pick_head(s["heads"], wt, repos)
-        row = {"state": s["state"].replace("-", " "), "level": LEVEL.get(s["state"], "normal"),
-               "age": fmt_age(age(s["updated_at"])), "name": head or repo or "?",
-               "title": s["title"], "note": s["needs_action"] or s["detail"] or "",
-               # the web id, not the api's cse_ one: this is what a human pastes
-               "session": s["url"].rsplit("/", 1)[-1], "url": s["url"]}
-        if head in wt:  # already local: jump to its activity
-            row.update(tag="local", execIcon="preferences-desktop-activities",
-                       execTip="switch to this activity",
-                       exec="%s switch %s" % (shlex.quote(WT), shlex.quote("%s: %s" % (wt[head], head))))
-        elif head and repo in repos:  # know the clone: check it out
-            row.update(execIcon="download", execTip="check out locally (wt add)",
-                       exec="%s add %s %s" % (shlex.quote(WT), shlex.quote(repos[repo]),
-                                              shlex.quote(head)))
-        rows.append(row)
-    urgent = counts.get("needs-you", 0) + counts.get("failed", 0)
-    if urgent:
-        badge = {"text": "%d need you" % urgent, "level": "error"}
-    elif counts.get("working"):
-        badge = {"text": "%d working" % counts["working"], "level": "ok"}
-    else:
-        badge = {"text": "%d active" % len(rows), "level": "dim"}
-    sub = "%d in the last %s" % (len(rows), WINDOW)
-    if err:
-        sub = err
-    elif snap and time.time() - snap.get("at", 0) > TTL * 4:
-        sub = "snapshot %s old" % fmt_age(int(time.time() - snap["at"]))
-    json.dump({"title": "claude.ai/code", "subtitle": sub, "badge": badge,
-               "layout": "list", "rows": rows}, sys.stdout)
-    return 0
-
-
 def cmd_branch(argv):
     """A session id/url -> the branch it works on (pushed or not). Reverse of lookup."""
     key = (argv[0] if argv else "").rstrip("/").rsplit("/", 1)[-1].split("_", 1)[-1]
@@ -412,8 +285,6 @@ def main():
         cmd_lookup(argv[1:])
     elif cmd == "branch":
         return cmd_branch(argv[1:])
-    elif cmd == "json":
-        return cmd_json(argv[1:])
     elif cmd == "raw":  # triage aid: this api drifts, see what it really said
         pat = argv[1] if len(argv) > 1 else ""
         json.dump([s for s in fetch() if pat in json.dumps(s)], sys.stdout, indent=2)

@@ -2,8 +2,8 @@
 # wt-status <worktree-path> [force|plain|preview] — one-glance branch status.
 #
 # Composition model: every surface leads with a VERDICT ("what's the next
-# action for this branch"), then FACTS (PR, CI counts, reviews), then detail.
-#   widget  (default): one JSON card for the wt board plasmoid
+# action for this branch"), then FACTS (PR, CI counts, reviews).
+#   widget  (default): one JSON card {title, subtitle, url, badge} for the plasmoid
 #   activity desc/icon: plain 2-line text + a state icon (Meta+Q switcher)
 #   plain   : PR title line (empty if none), then ANSI-styled 2-line summary (wt list)
 #   preview : like plain but cache-only — never gh, never qdbus (wt switch)
@@ -39,7 +39,7 @@ repo_name=$(basename "$(dirname "$(git rev-parse --path-format=absolute --git-co
 
 # The idle-state icon is the repo's color, not a generic one: this used to be
 # a hardcoded "git-branch" until it fought wt's own repo_mark icon for the
-# same Activity-icon slot — this script runs every widget tick (5-10s) and
+# same Activity-icon slot — this script runs every widget tick (5s) and
 # always won, so the color never stuck. WT_REPO_MARKS needs the same config
 # wt itself reads; wt-status otherwise has no reason to source it.
 wt_config="${XDG_CONFIG_HOME:-$HOME/.config}/wt/config"
@@ -49,7 +49,7 @@ IFS=$'\t' read -r _ _ repo_icon <<<"$(repo_mark "$repo_name")"
 
 # The activity is keyed by the worktree PATH, not by $branch above: a git
 # checkout inside the worktree must not orphan its activity (see wt's wt_name).
-# $branch still drives the PR/CI/cloud lookups below — that is the work you are
+# $branch still drives the PR/CI lookups below — that is the work you are
 # actually doing here, and it is worth saying so when the two disagree.
 wt_rel="${path#"$HOME/.worktrees/"}"
 path_branch="${wt_rel#*/}"
@@ -67,26 +67,16 @@ if [ "$mode" != "preview" ] && [ "$mode" != "plain" ]; then
     done
 fi
 
-state_dir="${XDG_RUNTIME_DIR:-/tmp}/wt-agents"
-now=$(date +%s)
-
 # claude.ai/code session this worktree continues, if any. Written by
-# 'wt add --session' and (below) learned from the PR body, so every surface —
-# including cache hits and preview mode — can show it without a fresh gh call.
+# 'wt add --session' and (below) learned from the PR body; wt add opens it.
 git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
 session_file="${git_dir:+$git_dir/wt-session}"
 session_url=""
 [ -n "$session_file" ] && session_url=$(cat "$session_file" 2>/dev/null)
 
-fmt_age() { # seconds -> 42s / 7m / 3h
-    if [ "$1" -lt 60 ]; then echo "${1}s"
-    elif [ "$1" -lt 3600 ]; then echo "$(( $1 / 60 ))m"
-    else echo "$(( $1 / 3600 ))h"; fi
-}
-
 # The status vocabulary is written with emoji (they carry color in the plain
-# activity description). stylize() renders it for terminals (ANSI); the widget
-# path maps the same glyphs to semantic levels in compose().
+# activity description). stylize() renders it for terminals (ANSI); finish()
+# maps the same glyphs to semantic levels for the widget.
 # OSC 8 on "PR #123", so a wt list row opens the PR on ctrl/cmd-click. Applied
 # to the rendered line and never to $facts itself: finish() writes $facts
 # verbatim into the activity description, where escape codes would show up as
@@ -100,13 +90,8 @@ link_pr() {
 }
 
 stylize() {
-    local G=$'\e[32m' RD=$'\e[31m' Y=$'\e[33m' M=$'\e[35m' C=$'\e[36m' D=$'\e[2m' B=$'\e[1m' R=$'\e[0m'
+    local G=$'\e[32m' RD=$'\e[31m' Y=$'\e[33m' M=$'\e[35m' C=$'\e[36m' D=$'\e[2m' R=$'\e[0m'
     sed -E \
-        -e "s/🤖 /${G}●${R} /g" \
-        -e "s/✋ /${RD}${B}!${R} /g" \
-        -e "s/💤 /${D}∙${R} /g" \
-        -e "s/❔ /${Y}?${R} /g" \
-        -e "s/needs you/${RD}needs you${R}/g" \
         -e "s/🟣 merged/${M}merged${R}/" \
         -e "s/⛔ closed/${RD}closed${R}/" \
         -e "s/❌ changes requested/${RD}✘ changes requested${R}/" \
@@ -122,174 +107,8 @@ stylize() {
         -e "s/❌([0-9]+)/${RD}✘\1${R}/g" \
         -e "s/⏳([0-9]+) reviews/${Y}⧗\1 reviews${R}/" \
         -e "s/⏳([0-9]+)/${Y}⟳\1${R}/g" \
-        -e "s/✅([0-9]+)/${G}✔\1${R}/g" \
-        -e "s/✎([0-9]+)/${Y}✎\1${R}/" \
-        -e "s/↑([1-9][0-9]*)/${Y}↑\1${R}/"
+        -e "s/✅([0-9]+)/${G}✔\1${R}/g"
 }
-
-count_in_worktree() { # <pgrep-args…> — matching processes with cwd in $path.
-    # A wrapper and the child it exec'd both match (cursor-agent) — count only
-    # processes whose parent is not itself a match.
-    local p ppid n=0 pids
-    pids=" $(pgrep "$@" 2>/dev/null | tr '\n' ' ') "
-    for p in $pids; do
-        case "$(readlink "/proc/$p/cwd" 2>/dev/null)" in
-            "$path"|"$path"/*)
-                ppid=$(awk '{print $4}' "/proc/$p/stat" 2>/dev/null)
-                case "$pids" in *" $ppid "*) continue ;; esac
-                n=$(( n + 1 )) ;;
-        esac
-    done
-    echo "$n"
-}
-
-# ---- coding-agent status --------------------------------------------------
-# agent_status: display line(s), emoji vocabulary. agent_rank: how urgent —
-# 3 blocked (needs the human), 2 working, 1 idle/open, 0 no agent.
-agent_status=""
-agent_rank=0
-add_agent() { # <rank> <line>
-    agent_status="${agent_status:+$agent_status · }$2"
-    [ "$1" -gt "$agent_rank" ] && agent_rank=$1
-}
-
-claude_n=$(count_in_worktree -x claude)
-if [ "$claude_n" -gt 0 ]; then
-    cl="claude"
-    [ "$claude_n" -gt 1 ] && cl="claude ×$claude_n"
-    # several sessions: the most attention-worthy state wins, ties -> newest
-    best_rank=0 best_state="" best_ts=$now
-    for f in "$state_dir"/*; do
-        [ -f "$f" ] || continue
-        IFS=$'\t' read -r agent st scwd sts < "$f" || continue
-        [ "$agent" = claude ] || continue
-        case "$scwd" in "$path"|"$path"/*) ;; *) continue ;; esac
-        case "$st" in blocked) r=3 ;; busy) r=2 ;; idle) r=1 ;; *) r=0 ;; esac
-        if [ "$r" -gt "$best_rank" ] || { [ "$r" -eq "$best_rank" ] && [ "$sts" -gt "$best_ts" ]; }; then
-            best_rank=$r best_state=$st best_ts=$sts
-        fi
-    done
-    case "$best_state" in
-        blocked) add_agent 3 "✋ $cl needs you $(fmt_age $(( now - best_ts )))" ;;
-        busy)    add_agent 2 "🤖 $cl working $(fmt_age $(( now - best_ts )))" ;;
-        idle)    add_agent 1 "💤 $cl done $(fmt_age $(( now - best_ts ))) ago" ;;
-        # session predates the hooks (or launched without them)
-        *)       add_agent 1 "🤖 $cl open" ;;
-    esac
-else
-    # session gone: sweep its state files so a crash can't leave a stale line
-    for f in "$state_dir"/*; do
-        [ -f "$f" ] || continue
-        IFS=$'\t' read -r agent st scwd sts < "$f" || continue
-        [ "$agent" = claude ] || continue
-        case "$scwd" in "$path"|"$path"/*) rm -f "$f" ;; esac
-    done
-fi
-
-codex_n=$(count_in_worktree -x codex)
-if [ "$codex_n" -gt 0 ]; then
-    cx="codex"
-    [ "$codex_n" -gt 1 ] && cx="codex ×$codex_n"
-    # newest rollout whose header cwd is this worktree
-    rollout=$(find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -mtime -2 \
-            -printf '%T@ %p\n' 2>/dev/null | sort -rn | cut -d' ' -f2- |
-        while IFS= read -r f; do
-            [ "$(head -1 "$f" | jq -r '.payload.cwd // empty' 2>/dev/null)" = "$path" ] \
-                && { echo "$f"; break; }
-        done)
-    r_age=""
-    [ -n "$rollout" ] && r_age=$(( now - $(stat -c %Y "$rollout") ))
-
-    # codex titles its wezterm pane "Action Required" while waiting for
-    # approval — the one state the rollout write age can't tell apart from
-    # a long-running command
-    codex_blocked=""
-    for s in "${XDG_RUNTIME_DIR:-/run/user/$UID}"/wezterm/gui-sock-*; do
-        [ -S "$s" ] || continue
-        if WEZTERM_UNIX_SOCKET="$s" timeout 2 wezterm cli list --format json 2>/dev/null |
-            jq -e --arg p "$path/" \
-                'any(.[]; ((.cwd // "") | endswith($p)) and (.title | test("Action Required")))' >/dev/null; then
-            codex_blocked=1
-            break
-        fi
-    done
-
-    if [ -n "$codex_blocked" ]; then
-        add_agent 3 "✋ $cx needs you${r_age:+ $(fmt_age "$r_age")}"
-    elif [ -z "$r_age" ]; then
-        add_agent 1 "🤖 $cx open"
-    # ponytail: no turn-done signal without codex notify hooks — write age
-    # is the heuristic; a >60s shell command reads as "quiet" while it runs
-    elif [ "$r_age" -lt 60 ]; then
-        add_agent 2 "🤖 $cx active $(fmt_age "$r_age") ago"
-    else
-        add_agent 1 "💤 $cx quiet $(fmt_age "$r_age")"
-    fi
-fi
-
-cursor_n=$(count_in_worktree -f cursor-agent)
-if [ "$cursor_n" -gt 0 ]; then
-    cu="cursor"
-    [ "$cursor_n" -gt 1 ] && cu="cursor ×$cursor_n"
-    # cursor-agent keys its session store by md5 of the workspace path;
-    # newest write under it is the activity signal (same heuristic as codex)
-    chat_dir="$HOME/.cursor/chats/$(printf %s "$path" | md5sum | cut -d' ' -f1)"
-    c_age=""
-    newest=$(find "$chat_dir" -type f -printf '%T@\n' 2>/dev/null | sort -rn | head -1)
-    [ -n "$newest" ] && c_age=$(( now - ${newest%.*} ))
-    # ponytail: no blocked detection for cursor yet — its pane title behavior
-    # is unverified; add when observed
-    if [ -z "$c_age" ]; then
-        add_agent 1 "🤖 $cu open"
-    elif [ "$c_age" -lt 60 ]; then
-        add_agent 2 "🤖 $cu active $(fmt_age "$c_age") ago"
-    else
-        add_agent 1 "💤 $cu quiet $(fmt_age "$c_age")"
-    fi
-fi
-
-# ---- claude.ai/code session working on this branch -------------------------
-# No process to look at: wt-cloud keeps a ~30s snapshot of the session list and
-# matches this branch against the branches those sessions pushed. Skipped in
-# preview (fzf must stay instant — it shows the cached chip instead).
-cloud_state="" cloud_age="" cloud_url=""
-if [ "$mode" != "preview" ] && [ -x "$script_dir/wt-cloud" ]; then
-    IFS=$'\t' read -r cloud_state cloud_age cloud_url < <(
-        "$script_dir/wt-cloud" lookup "$branch" \
-            "$(git remote get-url origin 2>/dev/null)" 2>/dev/null) || true
-    if [ -n "$cloud_url" ] && [ "$cloud_url" != "$session_url" ] && [ -n "$session_file" ]; then
-        session_url="$cloud_url"
-        printf '%s\n' "$session_url" > "$session_file" 2>/dev/null || true
-    fi
-fi
-# Held back from add_agent: whether this line may take the verdict depends on
-# the PR state, and compose() is the first place that knows it (cached or fresh).
-cloud_rank=0 cloud_line=""
-case "$cloud_state" in
-    working)   cloud_rank=2 cloud_line="🤖 cloud working $(fmt_age "$cloud_age")" ;;
-    needs-you) cloud_rank=3 cloud_line="✋ cloud needs you $(fmt_age "$cloud_age")" ;;
-    failed)
-        # ponytail: a failure you have not looked at in hours is a to-do, not an
-        # interrupt — only a fresh one takes the verdict. Tune the hour here.
-        [ "$cloud_age" -lt 3600 ] && cloud_rank=3 || cloud_rank=1
-        cloud_line="✋ cloud failed $(fmt_age "$cloud_age")" ;;
-    # the last turn ended on a question: pending, never the verdict — every
-    # cloud session ends this way, so it would drown out everything else
-    your-turn) cloud_rank=1 cloud_line="❔ cloud your turn $(fmt_age "$cloud_age")" ;;
-    done)      cloud_rank=1 cloud_line="💤 cloud done $(fmt_age "$cloud_age") ago" ;;
-    # link known (hand-set, or read off the PR body) but no live state
-    *)       [ -n "$session_url" ] && cloud_rank=1 cloud_line="💤 cloud linked" ;;
-esac
-
-# ---- local working-tree state — live like the agent line, never cached ----
-dirty=$(git status --porcelain 2>/dev/null | wc -l)
-unpushed=$(git rev-list --count '@{u}..HEAD' 2>/dev/null) || unpushed=0
-local_status=""
-[ "$dirty" -gt 0 ] && local_status="✎$dirty"
-[ "${unpushed:-0}" -gt 0 ] && local_status="${local_status:+$local_status }↑$unpushed"
-local_plain=""
-[ "$dirty" -gt 0 ] && local_plain="$dirty uncommitted"
-[ "${unpushed:-0}" -gt 0 ] && local_plain="${local_plain:+$local_plain · }$unpushed unpushed"
 
 # ---- caches -----------------------------------------------------------------
 # The widget ticks every ~5s but almost always gets the cache (no API calls).
@@ -297,73 +116,23 @@ local_plain=""
 # 10 min for inactive ones — or immediately with "force".
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/wt-status"
 mkdir -p "$cache_dir"
-# v2 in the name: the widget body changed shape (table rows), so old caches
-# must not be rendered inside the new skeleton
-cache_file="$cache_dir/$(printf %s "$path" | cksum | cut -d' ' -f1).v3.json"
+# the version is bumped whenever the card changes shape: an old cache must not
+# reach a widget that expects the new one
+cache_file="$cache_dir/$(printf %s "$path" | cksum | cut -d' ' -f1).v4.json"
 touch "$cache_file.run"    # heartbeat: proves the widget tick is alive
 
-# Merge the live agent state into the cached/fresh PR pieces and emit for the
-# current mode. The agent can OVERRIDE the verdict: a blocked or working agent
-# is the branch's current actor, whatever the PR says.
-compose() { # <html-body> <verdict> <facts> <icon>
-    local html="$1" verdict="$2" facts="$3" icon="$4"
-    # The cloud join is weak — "a session once pushed this branch" — so a batch
-    # session busy on its next branch would mark every merged branch it left
-    # behind as working. Merged and closed are final: the cloud line is then a
-    # fact, never the verdict. Process agents keep overriding; they are in this
-    # worktree.
-    if [ -n "$cloud_line" ]; then
-        case "$verdict" in "🟣 "* | "⛔ "*) [ "$cloud_rank" -gt 1 ] && cloud_rank=1 ;; esac
-        add_agent "$cloud_rank" "$cloud_line"
-    fi
-    case "$agent_rank" in
-        3) verdict="$agent_status" icon="dialog-warning" ;;
-        2) verdict="$agent_status" icon="system-run" ;;
-        1) facts="${facts:+$facts · }$agent_status" ;;
-    esac
-    facts="$facts${local_status:+ · $local_status}"
-    # Everything above is about $branch, the live checkout, but wt list labels
-    # the row with the worktree's path branch — so name the live one here, or
-    # the PR shown looks like it belongs to a branch it does not. (The card does
-    # the mirror image: its title is $branch, so $subtitle names the worktree.)
-    # Plain text on purpose: a new emoji status would mean touching stylize()
-    # and compose()'s jq as well, and this is a footnote, not a verdict.
+compose() { # <card-json> <verdict> <facts> <icon> — emit for the current mode
+    local card="$1" verdict="$2" facts="$3" icon="$4"
+    # The PR is looked up by $branch, the live checkout, but wt list labels the
+    # row with the worktree's path branch — so name the live one here, or the PR
+    # shown looks like it belongs to a branch it does not.
     [ "$branch" = "$path_branch" ] || facts="${facts:+$facts · }checked out $branch"
     if [ "$mode" = "plain" ] || [ "$mode" = "preview" ]; then
         # the title stays out of stylize(): it is free text, emoji included
         printf '%s\n' "${pr_title:-}"
         printf '%s\n' "$verdict${facts:+$nl$facts}" | stylize | link_pr
     else
-        # Fixed skeleton: same rows, same order, dim placeholders — the eye
-        # learns positions, states change in place. Identity + verdict on top,
-        # details in a two-column table (a plain QML Text with tags renders as
-        # RichText, so tables align for free; the applet sizes to this content).
-        # Levels, not colors: the widget resolves them against the Plasma theme.
-        # jq does all the quoting.
-        jq -cn --arg branch "$branch" --arg repo "$subtitle" \
-            --arg verdict "$verdict" --arg agent "$agent_status" \
-            --arg localtxt "$local_plain" --arg url "$session_url" \
-            --argjson rows "${html:-[]}" '
-            # the emoji vocabulary is internal; here it becomes glyph + level
-            def glyph: gsub("🤖";"●") | gsub("✋";"!") | gsub("💤";"∙") | gsub("❔";"?");
-            def lvl: if test("^✋") then "error" elif test("^🤖") then "ok"
-                     elif test("^❔") then "warn" else "dim" end;
-            {title: $branch, subtitle: $repo, layout: "fields",
-             badge: {text: ($verdict | glyph | sub("^[^ ]+ "; "")),
-                     level: ($verdict | if test("✅|🟣") then "ok"
-                                        elif test("❌|⛔|✋") then "error"
-                                        elif test("⏳|🤖|❔") then "warn"
-                                        else "dim" end)},
-             rows: ([{label: "agent",
-                      spans: (if $agent == "" then [{t: "—", level: "dim"}]
-                              else ($agent | split(" · ") | map(
-                                  {t: (. | glyph), level: lvl}
-                                  + (if test("cloud") and $url != "" then {url: $url} else {} end)))
-                              end)},
-                     {label: "local",
-                      spans: (if $localtxt == "" then [{t: "clean", level: "ok"}]
-                              else [{t: $localtxt, level: "warn"}] end)}]
-                    + $rows)}'
+        printf '%s\n' "$card"
         if [ -n "$activity_id" ]; then
             qdbus6 "$am" "$amp" "$ami.SetActivityDescription" \
                 "$activity_id" "$verdict$nl${pr_title:-$facts}" >/dev/null 2>&1
@@ -404,22 +173,33 @@ if [ "$mode" != "force" ] && [ -z "${WT_FORCE:-}" ] && [ -f "$cache_file" ] && [
     fi
 fi
 
-finish() { # <html-body> <verdict> <facts> <icon> — cache, then emit
-    printf '%s' "$1" > "$cache_file"
-    printf '%s\n%s' "$2" "$3" > "$cache_file.desc"
-    printf '%s' "$4" > "$cache_file.icon"
+finish() { # <title> <subtitle> <url> <verdict> <facts> <icon> — cache, then emit
+    # Levels, not colors: the widget resolves them against the Plasma theme.
+    # jq does all the quoting.
+    local card
+    card=$(jq -cn --arg title "$1" --arg subtitle "$2" --arg url "$3" --arg verdict "$4" '
+        {title: $title, subtitle: $subtitle, url: $url,
+         badge: {text: ($verdict | sub("^[^ ]+ "; "")),
+                 level: ($verdict | if test("✅|🟣") then "ok"
+                                    elif test("❌|⛔") then "error"
+                                    elif test("⏳") then "warn"
+                                    else "dim" end)}}')
+    shift 3
+    printf '%s' "$card" > "$cache_file"
+    printf '%s\n%s' "$1" "$2" > "$cache_file.desc"
+    printf '%s' "$3" > "$cache_file.icon"
     # link_pr needs the URL on cache hits too, and those never reach gh
     printf '%s' "${pr_url:-}" > "$cache_file.url"
     # the switcher shows only name + description, and a branch name alone is
     # often too terse to recognize. Two lines fit its tile, so with a PR the
     # title takes the facts' line — the board card on the desktop has those.
     printf '%s' "${pr_title:-}" > "$cache_file.title"
-    compose "$1" "$2" "$3" "$4"
+    compose "$card" "$1" "$2" "$3"
 }
 
 # ---- fresh PR data ----------------------------------------------------------
 pr_title=""   # a stale cache read above may have set it
-pr_json=$(gh pr view --json number,title,url,state,isDraft,author,reviewDecision,latestReviews,reviewRequests,statusCheckRollup,closingIssuesReferences,additions,deletions,mergeStateStatus,body 2>/dev/null) || pr_json=""
+pr_json=$(gh pr view --json number,title,url,state,isDraft,author,reviewDecision,reviewRequests,statusCheckRollup,mergeStateStatus,body 2>/dev/null) || pr_json=""
 
 if [ -z "$pr_json" ]; then
     # No PR yet (or gh offline): local git picture + create-PR link.
@@ -430,16 +210,9 @@ if [ -z "$pr_json" ]; then
         ahead=$(git rev-list --count "origin/$base..HEAD" 2>/dev/null) && facts="$facts · ↑$ahead"
     fi
     if [ -n "$upstream" ]; then facts="$facts · pushed"; else facts="$facts · not pushed"; fi
-    # same row skeleton as the PR case: pr / title-slot / ci+rev / issues
     repo_url=$(gh repo view --json url -q .url 2>/dev/null) || repo_url=""
-    html=$(jq -cn --arg url "${repo_url:+$repo_url/compare/$branch?expand=1}" '
-        [{label: "pr",
-          spans: ([{t: "none", level: "dim"}]
-                  + (if $url != "" then [{t: "create PR ↗", url: $url}] else [] end))},
-         {label: "ci", spans: [{t: "—", level: "dim"}]},
-         {label: "rev", spans: [{t: "—", level: "dim"}]},
-         {label: "issues", spans: [{t: "—", level: "dim"}]}]')
-    finish "$html" "🌱 no PR yet" "$facts" "$repo_icon"
+    finish "$branch" "$subtitle" "${repo_url:+$repo_url/compare/$branch?expand=1}" \
+        "🌱 no PR yet" "$facts" "$repo_icon"
 fi
 
 pr_url=$(jq -r '.url // ""' <<<"$pr_json")   # link_pr needs it outside the jq below
@@ -483,58 +256,17 @@ out=$(jq -r --arg repo_icon "$repo_icon" '
            else "" end)
         + (if $waiting > 0 then " · ⏳\($waiting) reviews" else "" end)) as $facts |
 
-    # widget rows: label + spans of {text, level, url}. No markup and no manual
-    # escaping — the renderer owns the colors, jq owns the quoting.
-    ([{t: "#\(.number)", url: .url}, {t: .author.login}]
-      + (if .state == "MERGED" then [{t: "merged", level: "info"}]
-         elif .state == "CLOSED" then [{t: "closed", level: "error"}]
-         elif .reviewDecision == "APPROVED" then [{t: "approved", level: "ok"}]
-         elif .isDraft then [{t: "draft", level: "dim"}]
-         else [] end)
-      + [{t: "+\(.additions) −\(.deletions)", level: "dim"}]) as $row_pr |
-    ([$checks[] | select(cls | IN("FAILURE","ERROR","CANCELLED","TIMED_OUT","ACTION_REQUIRED","STARTUP_FAILURE"))
-        | {t: ("✘ " + ((.name // .context // "?") | if length > 28 then .[:25] + "…" else . end)),
-           level: "error"}]) as $badrows |
-    ((if ($checks | length) == 0 then [{t: "—", level: "dim"}]
-      else $badrows[0:1]
-        + (if $bad > 1 then [{t: "+\($bad - 1)", level: "error"}] else [] end)
-        + (if $pend > 0 then [{t: "⟳ \($pend)", level: "warn"}] else [] end)
-        + [{t: "✔ \($ok)", level: "ok"}]
-      end)) as $row_ci |
-    (([.latestReviews[]? |
-        (if .state == "APPROVED" then {t: "✔\(.author.login)", level: "ok"}
-         elif .state == "CHANGES_REQUESTED" then {t: "✘\(.author.login)", level: "error"}
-         else {t: "✎\(.author.login)", level: "dim"} end)]
-      # ○ not ⧗ here: no hourglass in the widget font stack; ✔/✘/○ are safe
-      # (and no apostrophes in this program — it is single-quoted shell)
-      + [.reviewRequests[]? | {t: "○\(.login // .name // "?")", level: "warn"}]) as $revs |
-     (if ($revs | length) > 0 then $revs else [{t: "none yet", level: "dim"}] end)) as $row_rev |
-    ([.closingIssuesReferences[]? | {t: "#\(.number)", url: .url}]) as $iss |
     # cloud sessions link back to themselves from the PR body they opened
     (((.body // "") | [scan("https://claude\\.ai/code/session_[A-Za-z0-9_-]+")] | last) // "") as $session |
 
-    $icon, $verdict, $facts, $session,
-    ([{label: "pr", spans: $row_pr},
-      {label: "title", text: .title, level: "dim"},
-      {label: "ci", spans: $row_ci},
-      {label: "rev", spans: $row_rev},
-      {label: "issues",
-       spans: (if ($iss | length) > 0 then $iss else [{t: "—", level: "dim"}] end)}]
-     | tojson)
+    "#\(.number)", $icon, $verdict, $facts, $session
 ' <<<"$pr_json")
 
-icon="${out%%$'\n'*}"; out="${out#*$'\n'}"
-verdict="${out%%$'\n'*}"; out="${out#*$'\n'}"
-facts="${out%%$'\n'*}"; out="${out#*$'\n'}"
-pr_session="${out%%$'\n'*}"
-html="${out#*$'\n'}"
+{ read -r pr_number; read -r icon; read -r verdict; read -r facts; read -r pr_session; } <<<"$out"
 
-# Remember what the PR body told us, so cache hits, preview mode and wt add see
-# the session too. The PR wins over a stale hand-set link, the live API over the
-# PR (a branch can get a second session).
-if [ -z "$cloud_url" ] && [ -n "$pr_session" ] && [ "$pr_session" != "$session_url" ] \
-    && [ -n "$session_file" ]; then
-    session_url="$pr_session"
-    printf '%s\n' "$session_url" > "$session_file" 2>/dev/null || true
+# Remember what the PR body told us, so wt add can open the session. The PR wins
+# over a stale hand-set link.
+if [ -n "$pr_session" ] && [ "$pr_session" != "$session_url" ] && [ -n "$session_file" ]; then
+    printf '%s\n' "$pr_session" > "$session_file" 2>/dev/null || true
 fi
-finish "$html" "$verdict" "$facts" "$icon"
+finish "$pr_title" "$pr_number · $subtitle" "$pr_url" "$verdict" "$facts" "$icon"

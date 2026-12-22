@@ -15,7 +15,7 @@
     </entry>
     <entry name="panelWidth" type="int">
       <label>Width in a panel, in pixels</label>
-      <default>300</default>
+      <default>180</default>
     </entry>
   </group>
 </kcfg>

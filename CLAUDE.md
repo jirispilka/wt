@@ -39,7 +39,7 @@ It does two fragile things worth knowing before you refactor:
 **One producer, one renderer.** `wt-status <worktree>` prints one JSON *card*; the
 `org.kde.wt.board` plasmoid renders it and knows nothing else. The contract is at the top of
 `plasmoid/.../ui/main.qml`: `{title, subtitle, url, branch, number, badge}`. On a
-desktop it draws a card, in a panel one line of fixed width (fed by `wt-status current`). Producers emit semantic
+desktop it draws a card, in a panel two small lines of fixed width (fed by `wt-status current`). Producers emit semantic
 **levels** (`ok/warn/error/dim/normal`), never colors; `levelColor()` resolves them against
 the Plasma theme. All quoting is done by `jq`, never by hand.
 

@@ -6,7 +6,7 @@
  *     "branch": str, "number": str, "badge": {"text": str, "level": lvl} }
  *
  *   On a desktop: a card with title, subtitle and badge.
- *   In a panel: one line with branch, number and badge.
+ *   In a panel: the branch, and number and badge under it.
  *
  *   lvl: ok | warn | error | dim | normal  — resolved to theme colors here,
  *   never hardcoded, so the widget follows the Plasma color scheme.
@@ -95,6 +95,8 @@ PlasmoidItem {
     }
 
     compactRepresentation: MouseArea {
+        id: compact
+
         // Fixed, or every activity switch would resize the task bar next to it.
         Layout.minimumWidth: plasmoid.configuration.panelWidth
         Layout.preferredWidth: plasmoid.configuration.panelWidth
@@ -102,26 +104,44 @@ PlasmoidItem {
         cursorShape: widget.card.url ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: if (widget.card.url) Qt.openUrlExternally(widget.card.url)
 
-        RowLayout {
-            anchors.fill: parent
+        // Two lines have to fit the height a panel leaves its widgets (28px here).
+        readonly property font lineFont: Qt.font({
+            family: Kirigami.Theme.defaultFont.family,
+            pixelSize: Math.max(8, Math.round(Math.min(height * 0.39, Kirigami.Units.gridUnit * 0.7)))
+        })
+
+        ColumnLayout {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
             anchors.leftMargin: Kirigami.Units.smallSpacing
             anchors.rightMargin: Kirigami.Units.smallSpacing
-            spacing: Kirigami.Units.smallSpacing * 2
+            spacing: 0
 
             PlasmaComponents.Label {
                 text: widget.err || widget.card.branch || ""
+                font: compact.lineFont
                 elide: Text.ElideRight
                 Layout.fillWidth: true
             }
-            PlasmaComponents.Label {
-                text: widget.card.number || ""
-                visible: text !== ""
-                color: Kirigami.Theme.disabledTextColor
-            }
-            PlasmaComponents.Label {
-                text: widget.card.badge ? widget.card.badge.text : ""
-                visible: text !== ""
-                color: widget.levelColor(widget.card.badge ? widget.card.badge.level : "normal")
+            RowLayout {
+                visible: numberLabel.text !== "" || badgeText.text !== ""
+                spacing: Kirigami.Units.smallSpacing
+                PlasmaComponents.Label {
+                    id: numberLabel
+                    text: widget.card.number || ""
+                    visible: text !== ""
+                    font: compact.lineFont
+                    color: Kirigami.Theme.disabledTextColor
+                }
+                PlasmaComponents.Label {
+                    id: badgeText
+                    text: widget.card.badge ? widget.card.badge.text : ""
+                    font: compact.lineFont
+                    color: widget.levelColor(widget.card.badge ? widget.card.badge.level : "normal")
+                    elide: Text.ElideRight
+                    Layout.fillWidth: true
+                }
             }
         }
     }

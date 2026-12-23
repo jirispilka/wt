@@ -119,8 +119,8 @@ CLEAN
   tool made it. Offers to remove the ones whose PR is merged (with the branch),
   and the entries whose folder is gone (an unmerged branch stays). Kept and listed: merged
   ones with uncommitted files or commits the PR does not have. Everything else is
-  only counted. Asks for each one, naming a program still running there and
-  ignored files (.env) that would go with the folder.
+  only counted. Asks for each one and says whether it is safe: a coding
+  agent still open there or ignored files (.env) are named.
 
 CLOUD
   Recent sessions, 'needs you' (a live prompt) first, then failed, working,
@@ -249,14 +249,16 @@ list_repos() { # main checkouts wt knows: under $WT_REPOS, or behind a worktree
   } | sort -u
 }
 
-busy_in() { # <dir> — the name of a program working in it; an idle shell is none
+busy_in() { # <dir> — the coding agent open in it, if any
+  # Agents only: an IDE leaves its helpers (copilot, tsserver) in every folder it
+  # ever opened, and those have nothing to lose.
   local cwd p c
   # one find for all of /proc: a readlink per process and worktree took seconds
   while IFS=$'\t' read -r cwd p; do
     case "$cwd" in
     "$1" | "$1"/*)
       c=$(cat "$p/comm" 2>/dev/null) || continue
-      case "$c" in zsh | bash | fish | sh) ;; *) echo "$c"; return ;; esac
+      case "$c" in claude | codex | opencode | cursor-agent | copilot | amp | agy) echo "$c"; return ;; esac
       ;;
     esac
   done < <(find /proc -maxdepth 2 -path '/proc/[0-9]*/cwd' -printf '%l\t%h\n' 2>/dev/null)
@@ -297,8 +299,6 @@ clean_verdict() { # <repo> <worktree> <branch or ""> <gone or ""> <head> -> "<ve
     printf 'open\t\n'
   elif ! dirty=$(git -C "$2" status --porcelain 2>/dev/null) || [ -n "$dirty" ]; then
     printf 'keep\tPR #%s merged, but it has uncommitted files\n' "$num"
-  elif prog=$(busy_in "$2") && [ -n "$prog" ]; then
-    printf 'merged\tPR #%s merged, but %s is still running in it\n' "$num" "$prog"
   else
     printf 'merged\tPR #%s merged\n' "$num"
   fi
@@ -601,50 +601,48 @@ clean)
   done < <(list_repos)
   wait
 
-  # what stays comes first, so the questions follow the list they are about
-  doomed=() open=0 unknown=0
-  for want in keep merged gone; do
-    head=""
-    for i in "${!paths[@]}"; do
-      IFS=$'\t' read -r verdict reason <"$tmp/$i" || verdict=unknown
-      case "$want:$verdict" in
-      keep:open) open=$((open + 1)) ;;
-      keep:unknown) unknown=$((unknown + 1)) ;;
-      esac
-      [ "$verdict" = "$want" ] || continue
-      if [ "$want" = keep ]; then
-        [ -n "$head" ] || printf '%skept%s\n' "$bold" "$rst"
-      else
-        [ "${#doomed[@]}" -gt 0 ] || printf '\n%sto remove%s\n' "$bold" "$rst"
-        doomed+=("$i")
-      fi
-      head=1
-      printf '  %s: %s  %s%s · %s%s\n' "$(basename "${repos[i]}")" "${branches[i]:-(detached)}" \
-        "$dim" "$reason" "${paths[i]/#"$HOME"/\~}" "$rst"
-    done
-    [ "$want" = keep ] || continue
-    [ "$open" -eq 0 ] || printf '  %s others have no merged PR\n' "$open"
-    [ "$unknown" -eq 0 ] || printf '  %s could not be checked on GitHub\n' "$unknown"
+  # what stays comes first, so the questions are the last thing on the screen
+  doomed=() open=0 unknown=0 kept=0
+  for i in "${!paths[@]}"; do
+    IFS=$'\t' read -r verdict reason <"$tmp/$i" || verdict=unknown
+    case "$verdict" in
+    merged | gone) doomed+=("$i") ;;
+    open) open=$((open + 1)) ;;
+    unknown) unknown=$((unknown + 1)) ;;
+    keep)
+      [ "$kept" -gt 0 ] || printf '%sStays, look at it yourself%s\n' "$bold" "$rst"
+      kept=$((kept + 1))
+      printf '  %s: %s\n    %s\n    %s%s%s\n' "$(basename "${repos[i]}")" "${branches[i]:-(detached)}" \
+        "$reason" "$dim" "${paths[i]/#"$HOME"/\~}" "$rst"
+      ;;
+    esac
   done
+  [ "$open" -eq 0 ] || printf '%sStays, no merged PR yet:%s %s\n' "$bold" "$rst" "$open"
+  [ "$unknown" -eq 0 ] || printf '%sStays, GitHub did not answer:%s %s\n' "$bold" "$rst" "$unknown"
   [ "${#doomed[@]}" -gt 0 ] || {
     printf '\nnothing to remove\n'
     exit 0
   }
+  printf '\n%sCan go: %s, one question each%s\n' "$bold" "${#doomed[@]}" "$rst"
 
-  rc=0
+  rc=0 nth=0
   for i in "${doomed[@]}"; do
-    repo="${repos[i]}" path="${paths[i]}" branch="${branches[i]}"
+    repo="${repos[i]}" path="${paths[i]}" branch="${branches[i]}" nth=$((nth + 1))
     IFS=$'\t' read -r verdict reason <"$tmp/$i"
-    printf '\n%s: %s\n  %s\n' "$(basename "$repo")" "${branch:-(detached)}" "$reason"
+    printf '\n%s/%s  %s%s: %s%s\n     %s\n     %s%s%s\n' "$nth" "${#doomed[@]}" "$bold" \
+      "$(basename "$repo")" "${branch:-(detached)}" "$rst" "$reason" "$dim" "${path/#"$HOME"/\~}" "$rst"
     # git counts ignored files as nothing to lose, but a .env is
     ignored=$(git -C "$path" status --porcelain --ignored 2>/dev/null | sed -n 's/^!! //p' |
       grep -vE '(^|/)(node_modules|dist|build|\.idea|\.venv|__pycache__)/$|\.tsbuildinfo$' | paste -sd' ') || true
-    [ -z "$ignored" ] || printf '  also deletes ignored files: %s\n' "$ignored"
-    read -r -p "  remove? [y/N] " answer || answer=""
-    case "$answer" in y | Y | yes) ;; *) echo "  kept"; continue ;; esac
+    agent=$(busy_in "$path")
+    [ -z "$agent" ] || printf '     CHECK FIRST: %s is open in it, has it finished?\n' "$agent"
+    [ -z "$ignored" ] || printf '     CHECK FIRST: git ignores these, they would be deleted: %s\n' "$ignored"
+    [ -n "$agent$ignored" ] || printf '     %sSAFE: nothing would be lost%s\n' "$green" "$rst"
+    read -r -p "     Remove only this one? [y/N] " answer || answer=""
+    case "$answer" in y | Y | yes) ;; *) echo "     kept"; continue ;; esac
     # the question may have been open for a while
     IFS=$'\t' read -r now reason < <(clean_verdict "$repo" "$path" "$branch" "${gones[i]}" "${shas[i]}") || now=""
-    [ "$now" = "$verdict" ] || { echo "  kept, it changed meanwhile: $reason"; continue; }
+    [ "$now" = "$verdict" ] || { echo "     kept, it changed meanwhile: $reason"; continue; }
     # never --force: git then still refuses if files appeared since the check
     case "$path" in
     "$HOME/.worktrees/"*)
@@ -663,7 +661,7 @@ clean)
     # -D is safe here: clean_verdict checked that the PR has every commit
     [ "$verdict" != merged ] || ! git -C "$repo" show-ref --verify -q "refs/heads/$branch" ||
       git -C "$repo" branch -q -D "$branch" || rc=1
-    echo "  removed ${path/#"$HOME"/\~}"
+    echo "     removed ${path/#"$HOME"/\~}"
   done
   exit $rc
   ;;

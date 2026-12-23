@@ -207,14 +207,18 @@ git -C "$tmp/away/ahead" commit -q --allow-empty -m "after the merge"
 git -C "$r" worktree add -q --detach "$tmp/away/orphan" main
 git -C "$tmp/away/orphan" commit -q --allow-empty -m "on no branch"
 rm -rf "$tmp/away/gone" "$tmp/away/orphan"
-(cd "$tmp/away/busy" && exec tail -f /dev/null) & busy=$!
+# an agent is known by its process name; this one waits on a pipe nobody writes
+printf '#!/bin/sh\nread -r _ <"$1"\n' >"$tmp/codex"; chmod +x "$tmp/codex"; mkfifo "$tmp/pipe"
+(cd "$tmp/away/busy" && exec "$tmp/codex" "$tmp/pipe") & busy=$!
+(cd "$tmp/away/behind" && exec tail -f /dev/null) & helper=$!
 left() { git -C "$r" worktree list --porcelain | sed -n 's|^worktree .*/away/||p' | sort | paste -sd' '
          git -C "$r" for-each-ref --format='%(refname:short)' refs/heads | paste -sd' '; }
 said=$(yes n | box ./wt clean 2>&1)
 t "clean asks first" "ahead behind busy dirty done gone open orphan
 ahead behind busy dirty done gone main open" "$(left)"
 t "clean names ignored files" "1" "$(grep -c '\.env' <<<"$said")"
-t "clean offers a busy one, naming the program" "2" "$(grep -c 'tail' <<<"$said")"   # in the list and at its question
+# done has a .env, busy an agent; behind only an IDE helper, feat-x and gone nothing
+t "clean says what is safe" "2 3" "$(grep -c 'CHECK FIRST' <<<"$said") $(grep -c SAFE <<<"$said")"
 t "clean lists what goes last" "dirty done" \
     "$(grep -oE 'away/(dirty|done)' <<<"$said" | sed 's|away/||' | paste -sd' ')"
 count() { git -C "$r" worktree list; git -C "$tmp/repo" worktree list; }
@@ -225,7 +229,7 @@ yes | box ./wt clean >/dev/null 2>&1
 t "clean keeps unmerged work" "ahead dirty open orphan
 ahead dirty gone main open" "$(left)"
 t "clean removes wt's own" "gone" "$([ -d "$wtp" ] || echo gone)"
-kill "$busy"
+kill "$busy" "$helper"
 
 # wt-cloud's normalize(): the private-API shape, from a real (redacted) response
 python3 - <<'PY' || fail=1

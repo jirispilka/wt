@@ -214,13 +214,16 @@ said=$(yes n | box ./wt clean 2>&1)
 t "clean asks first" "ahead behind busy dirty done gone open orphan
 ahead behind busy dirty done gone main open" "$(left)"
 t "clean names ignored files" "1" "$(grep -c '\.env' <<<"$said")"
+t "clean offers a busy one, naming the program" "2" "$(grep -c 'tail' <<<"$said")"   # in the list and at its question
+t "clean lists what goes last" "dirty done" \
+    "$(grep -oE 'away/(dirty|done)' <<<"$said" | sed 's|away/||' | paste -sd' ')"
 count() { git -C "$r" worktree list; git -C "$tmp/repo" worktree list; }
 before=$(count | wc -l)
 echo y | box ./wt clean >/dev/null 2>&1
 t "clean asks for each" "$((before - 1))" "$(count | wc -l)"
 yes | box ./wt clean >/dev/null 2>&1
-t "clean keeps unmerged work" "ahead busy dirty open orphan
-ahead busy dirty gone main open" "$(left)"
+t "clean keeps unmerged work" "ahead dirty open orphan
+ahead dirty gone main open" "$(left)"
 t "clean removes wt's own" "gone" "$([ -d "$wtp" ] || echo gone)"
 kill "$busy"
 

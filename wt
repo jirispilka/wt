@@ -118,9 +118,9 @@ CLEAN
   Looks at every worktree of every repo under $WT_REPOS or ~/.worktrees, whichever
   tool made it. Offers to remove the ones whose PR is merged (with the branch),
   and the entries whose folder is gone (an unmerged branch stays). Kept and listed: merged
-  ones with uncommitted files, commits the PR does not have, or a program running
-  inside. Everything else is only counted. Asks for each one, and names ignored
-  files (.env) that would go with the folder.
+  ones with uncommitted files or commits the PR does not have. Everything else is
+  only counted. Asks for each one, naming a program still running there and
+  ignored files (.env) that would go with the folder.
 
 CLOUD
   Recent sessions, 'needs you' (a live prompt) first, then failed, working,
@@ -298,7 +298,7 @@ clean_verdict() { # <repo> <worktree> <branch or ""> <gone or ""> <head> -> "<ve
   elif ! dirty=$(git -C "$2" status --porcelain 2>/dev/null) || [ -n "$dirty" ]; then
     printf 'keep\tPR #%s merged, but it has uncommitted files\n' "$num"
   elif prog=$(busy_in "$2") && [ -n "$prog" ]; then
-    printf 'keep\tPR #%s merged, but %s is running in it\n' "$num" "$prog"
+    printf 'merged\tPR #%s merged, but %s is still running in it\n' "$num" "$prog"
   else
     printf 'merged\tPR #%s merged\n' "$num"
   fi
@@ -601,8 +601,9 @@ clean)
   done < <(list_repos)
   wait
 
+  # what stays comes first, so the questions follow the list they are about
   doomed=() open=0 unknown=0
-  for want in merged gone keep; do
+  for want in keep merged gone; do
     head=""
     for i in "${!paths[@]}"; do
       IFS=$'\t' read -r verdict reason <"$tmp/$i" || verdict=unknown
@@ -612,18 +613,19 @@ clean)
       esac
       [ "$verdict" = "$want" ] || continue
       if [ "$want" = keep ]; then
-        [ -n "$head" ] || printf '\n%skept%s\n' "$bold" "$rst"
+        [ -n "$head" ] || printf '%skept%s\n' "$bold" "$rst"
       else
-        [ "${#doomed[@]}" -gt 0 ] || printf '%sto remove%s\n' "$bold" "$rst"
+        [ "${#doomed[@]}" -gt 0 ] || printf '\n%sto remove%s\n' "$bold" "$rst"
         doomed+=("$i")
       fi
       head=1
       printf '  %s: %s  %s%s · %s%s\n' "$(basename "${repos[i]}")" "${branches[i]:-(detached)}" \
         "$dim" "$reason" "${paths[i]/#"$HOME"/\~}" "$rst"
     done
+    [ "$want" = keep ] || continue
+    [ "$open" -eq 0 ] || printf '  %s others have no merged PR\n' "$open"
+    [ "$unknown" -eq 0 ] || printf '  %s could not be checked on GitHub\n' "$unknown"
   done
-  [ "$open" -eq 0 ] || printf '\n%s others have no merged PR and stay\n' "$open"
-  [ "$unknown" -eq 0 ] || printf '\n%s could not be checked on GitHub and stay\n' "$unknown"
   [ "${#doomed[@]}" -gt 0 ] || {
     printf '\nnothing to remove\n'
     exit 0
@@ -632,8 +634,8 @@ clean)
   rc=0
   for i in "${doomed[@]}"; do
     repo="${repos[i]}" path="${paths[i]}" branch="${branches[i]}"
-    IFS=$'\t' read -r verdict _ <"$tmp/$i"
-    printf '\n%s: %s\n' "$(basename "$repo")" "${branch:-(detached)}"
+    IFS=$'\t' read -r verdict reason <"$tmp/$i"
+    printf '\n%s: %s\n  %s\n' "$(basename "$repo")" "${branch:-(detached)}" "$reason"
     # git counts ignored files as nothing to lose, but a .env is
     ignored=$(git -C "$path" status --porcelain --ignored 2>/dev/null | sed -n 's/^!! //p' |
       grep -vE '(^|/)(node_modules|dist|build|\.idea|\.venv|__pycache__)/$|\.tsbuildinfo$' | paste -sd' ') || true

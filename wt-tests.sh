@@ -69,7 +69,7 @@ esac
 [ "$1" = repo ] && { echo https://github.com/o/r; exit; }
 [ "$FAKE_PR_STATE" = NONE ] && exit 1
 case "$*" in *"-q .url"*) echo https://github.com/o/r/pull/7; exit ;; esac
-printf '{"number":7,"title":"T","url":"https://github.com/o/r/pull/7","state":"%s","isDraft":false,"author":{"login":"me"},"reviewDecision":"","latestReviews":[],"reviewRequests":[],"statusCheckRollup":[],"closingIssuesReferences":[],"additions":1,"deletions":0,"mergeStateStatus":"CLEAN","body":""}\n' "$FAKE_PR_STATE"
+printf '{"number":7,"title":"T","url":"https://github.com/o/r/pull/7","state":"%s","isDraft":false,"author":{"login":"me"},"reviewDecision":"","latestReviews":[],"reviewRequests":[],"statusCheckRollup":[],"closingIssuesReferences":[],"additions":1,"deletions":0,"mergeStateStatus":"CLEAN","body":""}\n' "$FAKE_PR_STATE" | jq -c ". + $FAKE_PR_EXTRA"
 SH
 cat >"$tmp/bin/qdbus6" <<'SH'
 #!/bin/sh
@@ -99,13 +99,27 @@ jq -n --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)" '{at: (now | floor), sess
 box() { # <cmd…> — run with the fake HOME and the stubs
     env HOME="$tmp" XDG_CACHE_HOME="$tmp/cache" XDG_CONFIG_HOME="$tmp/config" \
         XDG_RUNTIME_DIR="$tmp/run" LOG="$tmp/log" MERGED="$tmp/merged" MYPRS="$tmp/myprs" PATH="$tmp/bin:$PATH" \
-        FAKE_PR_STATE="${pr:-OPEN}" FAKE_ACTIVITY="${act-repo: feat-x}" \
+        FAKE_PR_EXTRA="${extra:-null}" FAKE_PR_STATE="${pr:-OPEN}" FAKE_ACTIVITY="${act-repo: feat-x}" \
         FAKE_SPACES="${spaces-}" "$@"
 }
 card() { pr=$1 box ./wt-status "$wtp" force | jq -c '[.title, .subtitle, .url, .badge.text, .badge.level]'; }
 t "card open"   '["T","#7 · repo","https://github.com/o/r/pull/7","open","dim"]' "$(card OPEN)"
 t "card merged" '["T","#7 · repo","https://github.com/o/r/pull/7","merged — wt remove?","ok"]' "$(card MERGED)"
 t "card no pr"  '["feat-x","repo","https://github.com/o/r/compare/feat-x?expand=1","no PR yet","dim"]' "$(card NONE)"
+# who reviewed: names on the badge, everyone in the tooltip, bots' comments nowhere
+rev() { extra=$1 card OPEN >/dev/null; extra=$1 box ./wt-status "$wtp" | jq -r '[.badge.short, .badge.level, .reviews] | join("|")'; }
+said() { printf '{"author":{"login":"%s"},"state":"%s"}' "$1" "$2"; }
+t "review approved" "✔ ann|ok|✔ ann" "$(rev '{"reviewDecision":"APPROVED","latestReviews":['"$(said ann APPROVED),$(said bot COMMENTED)"']}')"
+t "review one of two" "○ bob ✔ ann|warn|✔ ann · ○ bob" \
+    "$(rev '{"reviewDecision":"REVIEW_REQUIRED","reviewRequests":[{"login":"bob"}],"latestReviews":['"$(said ann APPROVED)"']}')"
+t "review asked again" "○ ann|warn|○ ann" \
+    "$(rev '{"reviewDecision":"REVIEW_REQUIRED","reviewRequests":[{"login":"ann"}],"latestReviews":['"$(said ann APPROVED)"']}')"
+t "review many" "○ a, b +1|warn|○ a, b, team" "$(rev '{"reviewRequests":[{"login":"a"},{"login":"b"},{"name":"team"}]}')"
+t "review changes" "✘ changes · ann|error|✘ ann" "$(rev '{"reviewDecision":"CHANGES_REQUESTED","latestReviews":['"$(said ann CHANGES_REQUESTED)"']}')"
+t "review behind failing CI" "✘ CI failing · 1/1|error|✔ ann" \
+    "$(rev '{"reviewDecision":"APPROVED","statusCheckRollup":[{"conclusion":"FAILURE"}],"latestReviews":['"$(said ann APPROVED)"']}')"
+t "draft has its own level" "draft|info|" "$(rev '{"isDraft":true}')"
+
 # the Meta+Q switcher shows only the activity's description; the second run is a
 # cache hit, which knows the PR number from the cached url alone
 desc() { card "$1" >/dev/null; rm "$tmp/desc"; pr=$1 box ./wt-status "$wtp" >/dev/null; paste -sd'|' "$tmp/desc"; }

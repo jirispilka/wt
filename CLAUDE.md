@@ -38,9 +38,9 @@ It does two fragile things worth knowing before you refactor:
 
 **One producer, one renderer.** `wt-status <worktree>` prints one JSON *card*; the
 `org.kde.wt.board` plasmoid renders it and knows nothing else. The contract is at the top of
-`plasmoid/.../ui/main.qml`: `{title, subtitle, url, branch, number, badge}`. On a
+`plasmoid/.../ui/main.qml`: `{title, subtitle, url, branch, number, reviews, badge}`. On a
 desktop it draws a card, in a panel two small lines of fixed width (fed by `wt-status current`). Producers emit semantic
-**levels** (`ok/warn/error/dim/normal`), never colors; `levelColor()` resolves them against
+**levels** (`ok/warn/error/info/dim/normal`), never colors; `levelColor()` resolves them against
 the Plasma theme. All quoting is done by `jq`, never by hand.
 
 **Verdict then facts.** Every surface (widget badge, `wt list` line, activity description +
@@ -50,7 +50,8 @@ are deliberately not tracked: herdr and T3 Code do that.
 
 **The emoji vocabulary is internal.** `wt-status` builds status strings with emoji
 (`❌ ⏳ ✅ 🟣`), then translates: `stylize()` (sed) → ANSI glyphs for terminals, and the jq in
-`finish()` → badge text + level. Adding a status means touching all three.
+`finish()` → badge text + level; `$short` is the panel's form. Adding a status means
+touching all of them.
 
 **Join keys.** The activity name `"<repo>: <branch>"` is what links a worktree to its
 Activity everywhere (`find_activity`, `wt_name`, `wt-activity-watch`), and
@@ -65,7 +66,7 @@ creates. Chrome pages open as `--app` windows because normal windows would displ
 window in Chrome's session restore; their window class is `chrome-<host>__<path>-<profile>`,
 which is how the pin script tells them from the main window.
 
-**Caching.** `wt-status` writes `$XDG_CACHE_HOME/wt-status/<cksum>.v5.json` plus `.desc`
+**Caching.** `wt-status` writes `$XDG_CACHE_HOME/wt-status/<cksum>.v6.json` plus `.desc`
 and `.icon` siblings. The widget ticks every ~5s but almost always hits the cache: GitHub is
 touched at most every 55s for the current activity, 10 min for inactive ones, immediately
 with `force` (what `wt-activity-watch` fires on activity switch). **Bump the `.vN` in

@@ -101,7 +101,7 @@ link_pr() {
 }
 
 stylize() {
-    local G=$'\e[32m' RD=$'\e[31m' Y=$'\e[33m' M=$'\e[35m' C=$'\e[36m' D=$'\e[2m' R=$'\e[0m'
+    local B=$'\e[34m' G=$'\e[32m' RD=$'\e[31m' Y=$'\e[33m' M=$'\e[35m' C=$'\e[36m' D=$'\e[2m' R=$'\e[0m'
     sed -E \
         -e "s/🟣 merged/${M}merged${R}/" \
         -e "s/⛔ closed/${RD}closed${R}/" \
@@ -111,7 +111,7 @@ stylize() {
         -e "s/⏳ CI running/${Y}⟳ CI running${R}/" \
         -e "s/✅ ready to merge/${G}✔ ready to merge${R}/" \
         -e "s/⏳ waiting on/${Y}⧗ waiting on${R}/" \
-        -e "s/📝 draft/${D}draft${R}/" \
+        -e "s/📝 draft/${B}draft${R}/" \
         -e "s/🌱 no PR yet/${D}no PR yet${R}/" \
         -e "s/🔧 open/open/" \
         -e "s/PR (#[0-9]+)/${C}PR \1${R}/" \
@@ -129,7 +129,7 @@ cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/wt-status"
 mkdir -p "$cache_dir"
 # the version is bumped whenever the card changes shape: an old cache must not
 # reach a widget that expects the new one
-cache_file="$cache_dir/$(printf %s "$path" | cksum | cut -d' ' -f1).v5.json"
+cache_file="$cache_dir/$(printf %s "$path" | cksum | cut -d' ' -f1).v6.json"
 touch "$cache_file.run"    # heartbeat: proves the widget tick is alive
 
 compose() { # <card-json> <verdict> <facts> <icon> — emit for the current mode
@@ -189,12 +189,17 @@ finish() { # <title> <subtitle> <url> <verdict> <facts> <icon> — cache, then e
     # jq does all the quoting.
     local card
     card=$(jq -cn --arg title "$1" --arg subtitle "$2" --arg url "$3" --arg verdict "$4" \
-        --arg branch "$branch" --arg number "${pr_number:-}" '
+        --arg branch "$branch" --arg number "${pr_number:-}" \
+        --arg short "${pr_short:-}" --arg reviews "${pr_reviews:-}" '
         {title: $title, subtitle: $subtitle, url: $url, branch: $branch, number: $number,
+         reviews: $reviews,
+         # the leading glyph alone decides: names after it carry glyphs of their own
          badge: {text: ($verdict | sub("^[^ ]+ "; "")),
-                 level: ($verdict | if test("✅|🟣") then "ok"
-                                    elif test("❌|⛔") then "error"
-                                    elif test("⏳") then "warn"
+                 short: $short,
+                 level: ($verdict | if test("^(✅|🟣)") then "ok"
+                                    elif test("^(❌|⛔)") then "error"
+                                    elif test("^⏳") then "warn"
+                                    elif test("^📝") then "info"
                                     else "dim" end)}}')
     shift 3
     printf '%s' "$card" > "$cache_file"
@@ -211,7 +216,7 @@ finish() { # <title> <subtitle> <url> <verdict> <facts> <icon> — cache, then e
 
 # ---- fresh PR data ----------------------------------------------------------
 pr_title=""   # a stale cache read above may have set it
-pr_json=$(gh pr view --json number,title,url,state,isDraft,author,reviewDecision,reviewRequests,statusCheckRollup,mergeStateStatus,body 2>/dev/null) || pr_json=""
+pr_json=$(gh pr view --json number,title,url,state,isDraft,author,reviewDecision,reviewRequests,latestReviews,statusCheckRollup,mergeStateStatus,body 2>/dev/null) || pr_json=""
 
 if [ -z "$pr_json" ]; then
     # No PR yet (or gh offline): local git picture + create-PR link.
@@ -241,23 +246,43 @@ out=$(jq -r --arg repo_icon "$repo_icon" '
     ([$checks[] | select(cls == "SUCCESS" or cls == "NEUTRAL" or cls == "SKIPPED")] | length) as $ok |
     ([$checks[] | select(cls | IN("FAILURE","ERROR","CANCELLED","TIMED_OUT","ACTION_REQUIRED","STARTUP_FAILURE"))] | length) as $bad |
     (($checks | length) - $ok - $bad) as $pend |
-    ([.reviewRequests[]?] | length) as $waiting |
+    def few: if length > 2 then "\(.[:2] | join(", ")) +\(length - 2)" else join(", ") end;
+    def by($s): [.latestReviews[]? | select(.state == $s) | .author.login // "ghost"];
+    ([.reviewRequests[]? | .login // .name // .slug // "?"]) as $asked |
+    ($asked | length) as $waiting |
+    # asked again after a review: that review no longer settles anything
+    (by("APPROVED") - $asked) as $yes |
+    (by("CHANGES_REQUESTED") - $asked) as $no |
 
     # verdict: the next action for this branch, most urgent condition first
     (if .state == "MERGED" then "🟣 merged — wt remove?"
      elif .state == "CLOSED" then "⛔ closed"
-     elif .reviewDecision == "CHANGES_REQUESTED" then "❌ changes requested"
+     elif .reviewDecision == "CHANGES_REQUESTED" then "❌ changes requested\(if $no == [] then "" else " · \($no | few)" end)"
      elif .mergeStateStatus == "DIRTY" then "❌ merge conflicts"
      elif $bad > 0 then "❌ CI failing · \($bad)/\($checks | length)"
      elif $pend > 0 then "⏳ CI running · \($pend) left"
-     elif .reviewDecision == "APPROVED" then "✅ ready to merge"
-     elif $waiting > 0 then "⏳ waiting on \($waiting) review\(if $waiting > 1 then "s" else "" end)"
+     elif .reviewDecision == "APPROVED" then
+         "✅ ready to merge\(if $yes == [] then "" else " · \($yes | few)" end)"
+     elif $waiting > 0 then "⏳ waiting on \($asked | few)"
      elif .isDraft then "📝 draft"
      else "🔧 open" end) as $verdict |
 
-    (if $verdict | test("merged|ready") then "dialog-ok-apply"
-     elif $verdict | test("failing|changes|closed|conflicts") then "dialog-warning"
-     elif $verdict | test("running") then "system-run"
+    # the panel has room for glyphs and names only
+    (if $verdict | test("^✅") then
+         (["✔ \(if $yes == [] then "ready" else $yes | few end)", (if $waiting > 0 then "○ \($asked | few)" else empty end)] | join(" "))
+     elif $verdict | test("^⏳ waiting") then
+         (["○ \($asked | few)", (if $yes != [] then "✔ \($yes | few)" else empty end)] | join(" "))
+     elif $verdict | test("^❌") then
+         ($verdict | sub("^❌"; "✘") | sub("changes requested"; "changes"))
+     else ($verdict | sub("^[^ ]+ "; "")) end) as $short |
+
+    ([(if $no != [] then "✘ \($no | join(", "))" else empty end),
+      (if $yes != [] then "✔ \($yes | join(", "))" else empty end),
+      (if $waiting > 0 then "○ \($asked | join(", "))" else empty end)] | join(" · ")) as $reviews |
+
+    (if $verdict | test("^(🟣|✅)") then "dialog-ok-apply"
+     elif $verdict | test("^(❌|⛔)") then "dialog-warning"
+     elif $verdict | test("^⏳ CI") then "system-run"
      else $repo_icon end) as $icon |
 
     ("PR #\(.number) \(.author.login | esc)"
@@ -271,10 +296,10 @@ out=$(jq -r --arg repo_icon "$repo_icon" '
     # cloud sessions link back to themselves from the PR body they opened
     (((.body // "") | [scan("https://claude\\.ai/code/session_[A-Za-z0-9_-]+")] | last) // "") as $session |
 
-    "#\(.number)", $icon, $verdict, $facts, $session
+    "#\(.number)", $icon, $verdict, $facts, $session, $short, $reviews
 ' <<<"$pr_json")
 
-{ read -r pr_number; read -r icon; read -r verdict; read -r facts; read -r pr_session; } <<<"$out"
+{ read -r pr_number; read -r icon; read -r verdict; read -r facts; read -r pr_session; read -r pr_short; read -r pr_reviews; } <<<"$out"
 
 # Remember what the PR body told us, so wt add can open the session. The PR wins
 # over a stale hand-set link.

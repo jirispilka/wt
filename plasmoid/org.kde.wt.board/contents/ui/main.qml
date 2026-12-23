@@ -3,12 +3,14 @@
  *
  * The command prints:
  *   { "title": str, "subtitle": str, "url": str,
- *     "branch": str, "number": str, "badge": {"text": str, "level": lvl} }
+ *     "branch": str, "number": str, "reviews": str,
+ *     "badge": {"text": str, "short": str, "level": lvl} }
  *
  *   On a desktop: a card with title, subtitle and badge.
- *   In a panel: the branch, and number and badge under it.
+ *   In a panel: the branch, and number and short badge under it;
+ *   everyone's review is in the tooltip.
  *
- *   lvl: ok | warn | error | dim | normal  — resolved to theme colors here,
+ *   lvl: ok | warn | error | info | dim | normal  — resolved to theme colors here,
  *   never hardcoded, so the widget follows the Plasma color scheme.
  *   Clicking the card opens url.
  *
@@ -38,7 +40,8 @@ PlasmoidItem {
     preferredRepresentation: inPanel ? compactRepresentation : fullRepresentation
 
     toolTipMainText: card.title || ""
-    toolTipSubText: [card.branch !== card.title ? card.branch : "", card.subtitle]
+    toolTipSubText: [card.branch !== card.title ? card.branch : "", card.subtitle,
+                      card.badge ? card.badge.text : "", card.reviews]
                     .filter(t => !!t).join("\n")
 
     // A panel outlives the activity it shows: name the new one at once, its PR
@@ -58,6 +61,7 @@ PlasmoidItem {
         case "ok":     return Kirigami.Theme.positiveTextColor
         case "warn":   return Kirigami.Theme.neutralTextColor
         case "error":  return Kirigami.Theme.negativeTextColor
+        case "info":   return Kirigami.Theme.linkColor
         case "dim":    return Kirigami.Theme.disabledTextColor
         default:       return Kirigami.Theme.textColor
         }
@@ -136,7 +140,7 @@ PlasmoidItem {
                 }
                 PlasmaComponents.Label {
                     id: badgeText
-                    text: widget.card.badge ? widget.card.badge.text : ""
+                    text: widget.card.badge ? widget.card.badge.short || widget.card.badge.text : ""
                     font: compact.lineFont
                     color: widget.levelColor(widget.card.badge ? widget.card.badge.level : "normal")
                     elide: Text.ElideRight

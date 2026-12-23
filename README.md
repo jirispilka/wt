@@ -21,8 +21,8 @@ Command semantics, session flags, edge cases: `wt --help`.
 
 Every surface — widget, `wt list` row, the activity's icon and description in
 the `Meta+Q` switcher — leads with a verdict, "what's the next action":
-`merge conflicts`, `CI failing · 1/2`, `waiting on 2 reviews`,
-`ready to merge`, `merged — wt remove?`. The card adds the PR title and number,
+`merge conflicts`, `CI failing · 1/2`, `waiting on ann`,
+`ready to merge · bob`, `merged — wt remove?`. The card adds the PR title and number,
 and a click opens the PR (or "create PR"). The switcher shows them too. `wt list` adds CI and review counts.
 Refreshes instantly on activity switch, else cached — GitHub is hit at most
 1/min for the current activity, 1/10min for background ones.
@@ -191,7 +191,7 @@ local copy of the desktop file (`~/.local/share/applications/`) — a plain
 | `wt-status` | renders PR/CI/review status: one JSON card for the widget, plain ANSI text for `wt list` and the activity description; caches in `~/.cache/wt-status/` |
 | `wt-cloud` | claude.ai/code session list: `list` / `lookup <branch> [repo]` / `branch <session>` / `raw` / `refresh`; ~30s snapshot in `~/.cache/wt-status/cloud.json` |
 | `config.example` | annotated template for `~/.config/wt/config` |
-| `plasmoid/org.kde.wt.board/` | the Plasma 6 widget: renders one JSON card (title, subtitle, url, badge) from a command and resolves `ok/warn/error/dim` against the Plasma theme |
+| `plasmoid/org.kde.wt.board/` | the Plasma 6 widget: renders one JSON card (title, subtitle, url, badge) from a command and resolves `ok/warn/error/info/dim` against the Plasma theme |
 | `wt-activity-watch` | daemon: selects the herdr space and force-refreshes status the moment you switch activities |
 | `wt-tests.sh` | self-check: session ids, the PR card, what `wt open` and `wt add` launch, `wt-cloud` parsing |
 | `wt-activity-watch.service` | systemd user unit for the daemon (expects the step-1 symlink in `~/.local/bin`) |

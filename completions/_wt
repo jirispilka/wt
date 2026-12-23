@@ -2,7 +2,7 @@
 
 _wt() {
     local -a subcmds=(
-        'add:create worktree + KDE activity (WebStorm, Chrome, herdr space)'
+        'add:create worktree + KDE activity (wezterm, WebStorm, Chrome, herdr space)'
         'remove:close windows, remove worktree + activity'
         'list:all worktrees with PR/CI status'
         'switch:fzf picker, Enter switches activity'

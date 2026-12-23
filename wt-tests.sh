@@ -132,12 +132,13 @@ t "open elsewhere"     "1 " "$(act=Work opened t3)"
 : >"$tmp/log"
 box ./wt add "$tmp/repo" feat-x >/dev/null 2>&1; rc=$?
 for _ in 1 2 3 4 5 6 7 8 9 10; do   # the apps are launched in the background
-    [ "$(wc -l <"$tmp/log")" -ge 3 ] && break; sleep 0.2
+    [ "$(wc -l <"$tmp/log")" -ge 4 ] && break; sleep 0.2
 done
 t "add opens" "0
 google-chrome --profile-directory=Default --app=https://claude.ai/code/session_01AbC
 google-chrome --profile-directory=Default --app=https://github.com/o/r/pull/7
-webstorm $wtp" "$rc
+webstorm $wtp
+wezterm start --always-new-process --cwd $wtp" "$rc
 $(sort "$tmp/log")"
 
 # wt add <pr number>, and the open PRs that have no worktree here. The branch is

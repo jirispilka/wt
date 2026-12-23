@@ -5,7 +5,7 @@
 - a git worktree at `~/.worktrees/<repo>/fix/timeout`
 - a KDE Activity `<repo>: fix/timeout` — its name, icon and description are the
   only Plasma state `wt` writes; your wallpaper is yours
-- your IDE and two Chrome app windows (the branch's PR, claude.ai) opened in the
+- wezterm, your IDE and two Chrome app windows (the branch's PR, claude.ai) opened in the
   worktree and pinned to the activity — new windows you open there stay there,
   which Plasma/Wayland doesn't do on its own
 - a herdr space in the worktree; T3 Code on request
@@ -71,7 +71,7 @@ Chrome window, even one opened in that activity.
 ## Requirements
 
 KDE Plasma 6 (Wayland), `git`, `gh` (authenticated), `jq`, `python3`, `qdbus6`,
-Google Chrome and zsh (for completion). Optional: the herdr desktop app
+wezterm, Google Chrome and zsh (for completion). Optional: the herdr desktop app
 (`herdr-app`) and T3 Code. The IDE is configurable (`WT_IDE`, default `webstorm`
 — any command taking a directory works).
 
@@ -141,7 +141,7 @@ cp "$REPO/config.example" ~/.config/wt/config   # then uncomment what you need
 | `WT_IDE` | `webstorm` | IDE command, run as `$WT_IDE <worktree-path>`; may carry flags |
 | `WT_CHROME_PROFILE` | `Default` | Chrome `--profile-directory`; directory names are in `~/.config/google-chrome/Local State` |
 | `WT_DASHBOARD_ACTIVITY` | `Work` | plain activity listed first |
-| `WT_WINDOW_CLASSES` | `jetbrains-webstorm` | window classes pinned to the new activity — change alongside `WT_IDE`. The Chrome app windows are always pinned |
+| `WT_WINDOW_CLASSES` | `jetbrains-webstorm org.wezfurlong.wezterm` | window classes pinned to the new activity — change alongside `WT_IDE`. The Chrome app windows are always pinned |
 | `WT_REPO_MARKS` | *(empty)* | pin a repo's color, `"<repo>:<color>[:<emoji>]"` space-separated — e.g. `"wt:green:🌳 apify-mcp-server:violet"`. Colors: `red orange yellow green blue violet brown grey`. Unlisted repos get a stable color from their name |
 | `WT_CARD_BRANCH` | `900 90` | card size, `"<width> <height>"` px |
 

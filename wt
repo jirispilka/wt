@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # wt add    [repo-dir] <branch-name> [base-branch]
-#   Creates a git worktree + a dedicated KDE Activity, then opens the IDE,
-#   Chrome and a herdr space in it. repo-dir defaults to the repo containing $PWD.
+#   Creates a git worktree + a dedicated KDE Activity, then opens wezterm,
+#   the IDE, Chrome and a herdr space in it. repo-dir defaults to the repo containing $PWD.
 # wt remove [[repo-dir] <branch-name>]
 #   Removes the worktree, deletes the branch (if merged), closes the activity's
 #   windows and removes the KDE Activity. With no arguments, infers the worktree
@@ -17,7 +17,7 @@ wt_config="${XDG_CONFIG_HOME:-$HOME/.config}/wt/config"
 : "${WT_IDE:=webstorm}"            # run as: $WT_IDE <worktree-path>
 : "${WT_CHROME_PROFILE:=Default}"  # Chrome --profile-directory value
 : "${WT_DASHBOARD_ACTIVITY:=Work}" # plain activity listed first
-: "${WT_WINDOW_CLASSES:=jetbrains-webstorm}"
+: "${WT_WINDOW_CLASSES:=jetbrains-webstorm org.wezfurlong.wezterm}"
 : "${WT_REPO_MARKS:=}"             # pin a repo color: "<repo>:<color>[:<emoji>]" …
 # Card size, "<width> <height>" in pixels, passed to addWidget unquoted. A
 # desktop applet is sized once at creation and never resizes to its content.
@@ -41,7 +41,7 @@ usage() {
 
 help() {
   cat <<'EOF'
-wt — one git worktree = one KDE Activity (IDE + Chrome + herdr space)
+wt — one git worktree = one KDE Activity (wezterm + IDE + Chrome + herdr space)
 
 USAGE
   wt add [repo] <branch> [--session <url|id>]     worktree + activity, switch to it
@@ -62,7 +62,7 @@ USAGE
   the activity "<repo>: <branch>". add is idempotent: re-running reuses both.
 
 ADD
-  Opens $WT_IDE and two Chrome app windows pinned to the new activity: the
+  Opens wezterm, $WT_IDE and two Chrome app windows pinned to the new activity: the
   branch's PR (else the branch on GitHub, else the repo) and claude.ai (the tied
   session, else claude.ai/code). Then does 'wt open herdr'.
 
@@ -104,7 +104,7 @@ LIST / SWITCH
   the sessions with no worktree here; above it are your open PRs with none.
 
 RESTORE
-  After a reboot: reopens $WT_IDE and Chrome for one worktree, pinned to its
+  After a reboot: reopens wezterm, $WT_IDE and Chrome for one worktree, pinned to its
   activity — 'wt add' on the existing worktree. Turn off the IDE's "reopen
   projects on startup" and Plasma's session restore, or the restored windows land
   in whatever activity is current and the IDE just focuses its stray window.
@@ -1053,7 +1053,7 @@ add)
   # (xdg-activation ties them to the launching terminal instead), so force it via
   # a throwaway KWin script. Only windows created AFTER this loads are assigned —
   # never existing ones. Unloads after 120s (WebStorm cold start + trust dialog);
-  # an unrelated WebStorm window opened during those 120s gets pulled in too.
+  # an unrelated wezterm/WebStorm window opened during those 120s gets pulled in too.
   kwin_script="$(mktemp --suffix=.js)"
   kwin_plugin="wt-assign-$activity_id"
   classes_js="$(printf '"%s",' $WT_WINDOW_CLASSES)"
@@ -1092,6 +1092,7 @@ EOF
 
   # setsid + /dev/null: fully detach GUI apps so their runtime warnings
   # (e.g. libwayland "proxies still attached") don't spill into the terminal
+  setsid wezterm start --always-new-process --cwd "$worktree_path" >/dev/null 2>&1 &
   setsid $WT_IDE "$worktree_path" >/dev/null 2>&1 & # unquoted: WT_IDE may carry flags
   # GitHub page: open PR for the branch if one exists, branch tree if pushed, repo root otherwise.
   gh_url=""

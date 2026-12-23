@@ -20,7 +20,7 @@
 # Window classes pinned to the new activity. If you change WT_IDE, put its
 # window class here (find it: qdbus6 org.kde.KWin /KWin queryWindowInfo, then
 # click the window). The Chrome app windows are always pinned.
-#WT_WINDOW_CLASSES="jetbrains-webstorm"
+#WT_WINDOW_CLASSES="jetbrains-webstorm org.wezfurlong.wezterm"
 
 # Per-repo color, so repos are told apart in 'wt list' (tinted name + emoji)
 # and in the activity switcher (a folder-<color> icon — the activity NAME is a

@@ -56,8 +56,12 @@ git -C "$tmp/repo" worktree add -q -b feat-x "$wtp"
 cat >"$tmp/bin/gh" <<'SH'
 #!/bin/sh
 [ "$1 $2 $3" = "pr list --head" ] && {
-    # merged PRs, one "<branch> <head sha>" per line
-    while read -r b sha; do [ "$b" = "$4" ] && printf '7\t%s\n' "$sha"; done <"$MERGED"
+    # merged PRs, one "<branch> <head sha> [<earlier commit>]" per line
+    for q; do :; done
+    while read -r b sha old; do
+        [ "$b" = "$4" ] && printf '[{"number":7,"headRefOid":"%s","commits":[{"oid":"%s"},{"oid":"%s"}]}]' \
+            "$sha" "$old" "$sha" | jq -r "$q"
+    done <"$MERGED"
     exit 0
 }
 [ "$1 $2" = "api graphql" ] && { cat "$MYPRS"; exit; }
@@ -186,13 +190,19 @@ mkdir -p "$r"
 git -C "$r" init -q -b main
 git -C "$r" config user.name t; git -C "$r" config user.email t@t
 git -C "$r" commit -q --allow-empty -m x
-for b in done dirty ahead open gone busy; do
+for b in done behind dirty ahead open gone busy; do
     git -C "$r" worktree add -q -b "$b" "$tmp/away/$b"
     git -C "$tmp/away/$b" commit -q --allow-empty -m "$b"   # never on main: a squash merge
-    [ "$b" = open ] || [ "$b" = gone ] || echo "$b $(git -C "$r" rev-parse "$b")"
+    # behind: the PR got one more commit on GitHub that was never fetched here
+    case "$b" in
+    open | gone) ;;
+    behind) echo "$b 1234567890123456789012345678901234567890 $(git -C "$r" rev-parse "$b")" ;;
+    *) echo "$b $(git -C "$r" rev-parse "$b")" ;;
+    esac
 done >"$tmp/merged"
 echo "feat-x $(git -C "$tmp/repo" rev-parse feat-x)" >>"$tmp/merged"
 touch "$tmp/away/dirty/new-file"
+echo .env >>"$r/.git/info/exclude"; touch "$tmp/away/done/.env"
 git -C "$tmp/away/ahead" commit -q --allow-empty -m "after the merge"
 git -C "$r" worktree add -q --detach "$tmp/away/orphan" main
 git -C "$tmp/away/orphan" commit -q --allow-empty -m "on no branch"
@@ -200,10 +210,15 @@ rm -rf "$tmp/away/gone" "$tmp/away/orphan"
 (cd "$tmp/away/busy" && exec tail -f /dev/null) & busy=$!
 left() { git -C "$r" worktree list --porcelain | sed -n 's|^worktree .*/away/||p' | sort | paste -sd' '
          git -C "$r" for-each-ref --format='%(refname:short)' refs/heads | paste -sd' '; }
-echo n | box ./wt clean >/dev/null 2>&1
-t "clean asks first" "ahead busy dirty done gone open orphan
-ahead busy dirty done gone main open" "$(left)"
+said=$(yes n | box ./wt clean 2>&1)
+t "clean asks first" "ahead behind busy dirty done gone open orphan
+ahead behind busy dirty done gone main open" "$(left)"
+t "clean names ignored files" "1" "$(grep -c '\.env' <<<"$said")"
+count() { git -C "$r" worktree list; git -C "$tmp/repo" worktree list; }
+before=$(count | wc -l)
 echo y | box ./wt clean >/dev/null 2>&1
+t "clean asks for each" "$((before - 1))" "$(count | wc -l)"
+yes | box ./wt clean >/dev/null 2>&1
 t "clean keeps unmerged work" "ahead busy dirty open orphan
 ahead busy dirty gone main open" "$(left)"
 t "clean removes wt's own" "gone" "$([ -d "$wtp" ] || echo gone)"

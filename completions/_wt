@@ -8,7 +8,7 @@ _wt() {
         'switch:fzf picker, Enter switches activity'
         'restore:reopen a worktree'"'"'s windows in its activity'
         'open:open this activity'"'"'s worktree in herdr or T3 Code'
-        'clean:remove worktrees whose PR is merged, asks first'
+        'clean:remove worktrees whose PR is merged, asks for each'
         'cloud:claude.ai/code sessions, needs-you first'
         'dashboard:reinstall the PR card on every worktree activity'
     )

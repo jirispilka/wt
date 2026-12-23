@@ -38,7 +38,7 @@ uncommitted files included; that tool then no longer finds its folder.
 
 `wt clean` checks every worktree of your repos, including the ones T3 Code, Codex
 or Cursor made. It lists those whose PR is merged and entries whose folder is
-gone, asks once, and removes them. A merged one stays if it has uncommitted
+gone, and asks for each before removing it, naming ignored files like `.env`. A merged one stays if it has uncommitted
 files, commits the PR does not have, or a program running in it.
 
 ## Coding agents
